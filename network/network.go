@@ -7,13 +7,13 @@ import (
 
 	"github.com/charmbracelet/log"
 	"github.com/vishvananda/netlink"
-	"github.com/vishvananda/netns"
 )
 
 type Network struct {
-	tenant string
-	bridge netlink.Bridge
-	logger *log.Logger
+	Tenant   string
+	Bridge   netlink.Bridge
+	Logger   *log.Logger
+	BridgeIP string
 }
 
 // will setup the namespac for the tenant along with the bridge, veth pair
@@ -33,7 +33,6 @@ func New(tenant, brIPAddr string) (Network, error) {
 	addr, err := netlink.ParseAddr(brIPAddr)
 	if err != nil {
 		return Network{}, fmt.Errorf("Could not Parse ID: '%s'", err)
-
 	}
 
 	// assigning ip to bridge
@@ -41,23 +40,35 @@ func New(tenant, brIPAddr string) (Network, error) {
 	// starting or making the bridge active
 	netlink.LinkSetUp(bridge)
 	return Network{
-		tenant: tenant,
-		bridge: *bridge,
-		logger: log.NewWithOptions(os.Stderr, log.Options{
+		Tenant: tenant,
+		Bridge: *bridge,
+		Logger: log.NewWithOptions(os.Stderr, log.Options{
 			Prefix:       "Networking",
 			TimeFormat:   time.Kitchen,
 			ReportCaller: true,
 		}),
+		BridgeIP: addr.IP.String(),
 	}, nil
 }
 
-func CreateTapDevice(tapDevice, bridge string) {
+func (n Network) CreateTapDevice(tapDevice, bridge string) error {
 
-	tap, _ := netlink.LinkByName(tapDevice)
-
-	target, _ := netns.GetFromName(namespace)
-
-	netlink.LinkSetNsFd(tap, int(target))
+	tap := &netlink.Tuntap{
+		LinkAttrs: netlink.LinkAttrs{
+			Name: tapDevice,
+		},
+		Mode: netlink.TUNTAP_MODE_TAP,
+	}
+	n.Logger.Info("Creating TAP device: %s...\n", "tapDevice", tapDevice)
+	if err := netlink.LinkAdd(tap); err != nil {
+		n.Logger.Fatalf("Failed to create TAP device: %v", err)
+	}
+	n.Logger.Info("Successfully created %s\n", tapDevice)
+	if err := netlink.LinkSetMaster(tap, &n.Bridge); err != nil {
+		return err
+	}
+	netlink.LinkSetUp(tap)
+	return nil
 }
 
 func CreateNatRules() {
