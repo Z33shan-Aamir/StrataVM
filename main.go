@@ -9,9 +9,11 @@ import (
 
 	"github.com/Z33shan-Aamir/StrataVM/network"
 	"github.com/Z33shan-Aamir/StrataVM/vm"
+	"github.com/joho/godotenv"
 )
 
 func main() {
+	godotenv.Load()
 	n, err := network.New("alice", "192.168.100.1/24")
 	if err != nil {
 		log.Panic("Can not create network")

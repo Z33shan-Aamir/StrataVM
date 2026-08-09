@@ -51,7 +51,7 @@ mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 
 # Bring up the loopback interface inside the VM
-ip link set lo up
+ip link set eth0 up
 
 # Match the default internal port variable for crccheck/hello-world
 export PORT=8000

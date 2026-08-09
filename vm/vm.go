@@ -13,6 +13,8 @@ import (
 	"github.com/firecracker-microvm/firecracker-go-sdk/client/models"
 )
 
+// TODO: github.com/moby/moby/pkg/namesgenerator use this to assign names if name already exists or conflict
+
 type VM struct {
 	Network network.Network
 	Machine *firecracker.Machine
@@ -23,6 +25,20 @@ type VM struct {
 
 func New(vmName, socketPath, kernelPath, imagePath, tapDevice, macAddressstring, tapIP, gatewayIP, subnetMask string, Network network.Network, isReadOnly bool, vCPUCount int, memSize int64) (VM, error) {
 
+	// creating the logger
+	logger := log.NewWithOptions(os.Stderr, log.Options{
+		TimeFormat:   time.Kitchen,
+		Prefix:       "VM stuff",
+		ReportCaller: true,
+	})
+
+	// creating log files for the
+	logFile, err := os.OpenFile(fmt.Sprintf("./logs/%s_logs.log", vmName), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	if err != nil {
+		logger.Fatal("Could not create log file", "file", logFile.Name)
+	}
+
+	// boot arguments for the vm
 	bootArgs := strings.Join([]string{
 		"console=ttyS0",
 		"reboot=k",
@@ -60,7 +76,7 @@ func New(vmName, socketPath, kernelPath, imagePath, tapDevice, macAddressstring,
 			},
 		},
 	}
-	cmd := firecracker.VMCommandBuilder{}.WithBin("/usr/bin/firecracker").WithStdin(os.Stdin).WithStdout(os.Stdout).WithStderr(os.Stderr).WithSocketPath(socketPath).Build(ctx)
+	cmd := firecracker.VMCommandBuilder{}.WithBin("/usr/bin/firecracker").WithStdin(nil).WithStdout(logFile).WithStderr(logFile).WithSocketPath(socketPath).Build(ctx)
 
 	machine, err := firecracker.NewMachine(ctx, cfg, firecracker.WithProcessRunner(cmd))
 	if err != nil {
@@ -72,11 +88,7 @@ func New(vmName, socketPath, kernelPath, imagePath, tapDevice, macAddressstring,
 		Ctx:     ctx,
 		Machine: machine,
 		Network: Network,
-		Logger: log.NewWithOptions(os.Stderr, log.Options{
-			TimeFormat:   time.Kitchen,
-			Prefix:       "VM stuff",
-			ReportCaller: true,
-		}),
+		Logger:  logger,
 	}, nil
 }
 

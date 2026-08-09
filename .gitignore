@@ -1,3 +1,5 @@
 tmp/
 dummy/
 *.ext4
+logs/
+*.json
