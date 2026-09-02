@@ -75,7 +75,3 @@ func (n Network) CreateTapDevice(tapDevice, bridge string) error {
 	netlink.LinkSetUp(tap)
 	return nil
 }
-
-func CreateNatRules() {
-
-}

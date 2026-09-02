@@ -164,3 +164,19 @@ func (t *Tracker) UpdateData(datas []VMDetails) error {
 	t.Data = datas
 	return nil
 }
+
+// checks if the vm id is present inside
+func (t *Tracker) CheckDBForID(VMID string) (bool, error) {
+	t.RWMu.RLock()
+	defer t.RWMu.RUnlock()
+	datas, err := t.readAll()
+	if err != nil {
+		return false, err
+	}
+	for _, data := range datas {
+		if data.VMID != VMID {
+			return false, nil
+		}
+	}
+	return true, nil
+}

@@ -11,6 +11,7 @@ import (
 	"github.com/charmbracelet/log"
 	"github.com/firecracker-microvm/firecracker-go-sdk"
 	"github.com/firecracker-microvm/firecracker-go-sdk/client/models"
+	"github.com/joho/godotenv"
 )
 
 // TODO: github.com/moby/moby/pkg/namesgenerator use this to assign names if name already exists or conflict
@@ -23,8 +24,29 @@ type VM struct {
 	Cancel  context.CancelFunc
 }
 
-func New(vmName, socketPath, kernelPath, imagePath, tapDevice, macAddressstring, tapIP, gatewayIP, subnetMask string, Network network.Network, isReadOnly bool, vCPUCount int, memSize int64) (VM, error) {
+type MachineConfig struct {
+	Memory int64 // in megabytes
+	CPU    int64
 
+	// named stuff
+	TapDevice string
+	Tenant    string
+	VMName    string
+	// addresses
+	TapIP      string
+	GatewayIP  string
+	SubnetMask string
+	MacAddress string
+	// paths
+	SocketPath string
+	RootFSPath string
+}
+
+func init() {
+	godotenv.Load()
+}
+
+func New(vmConfig MachineConfig, Network network.Network, isReadOnly bool, vCPUCount int, memSize int64) (VM, error) {
 	// creating the logger
 	logger := log.NewWithOptions(os.Stderr, log.Options{
 		TimeFormat:   time.Kitchen,
@@ -33,7 +55,7 @@ func New(vmName, socketPath, kernelPath, imagePath, tapDevice, macAddressstring,
 	})
 
 	// creating log files for the
-	logFile, err := os.OpenFile(fmt.Sprintf("./logs/%s_logs.log", vmName), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	logFile, err := os.OpenFile(fmt.Sprintf("./logs/%s_logs.log", vmConfig.VMName), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
 	if err != nil {
 		logger.Fatal("Could not create log file", "file", logFile.Name)
 	}
@@ -46,37 +68,38 @@ func New(vmName, socketPath, kernelPath, imagePath, tapDevice, macAddressstring,
 		"pci=off",
 		"nomodules",
 		"rw",
-		fmt.Sprintf("ip=%s::%s:%s::eth0:off", tapIP, gatewayIP, subnetMask),
+		fmt.Sprintf("ip=%s::%s:%s::eth0:off", vmConfig.TapIP, vmConfig.GatewayIP, vmConfig.SubnetMask),
 	}, " ")
 	ctx := context.Background()
 	ctx, cancel := context.WithCancel(ctx)
 	cfg := firecracker.Config{
-		VMID:            *firecracker.String(vmName),
-		SocketPath:      socketPath,
-		KernelImagePath: kernelPath,
+
+		VMID:            *firecracker.String(vmConfig.VMName),
+		SocketPath:      vmConfig.SocketPath,
+		KernelImagePath: os.Getenv("KERNEL_PATH"),
 		Drives: []models.Drive{
 			{
 				DriveID:      firecracker.String("1"),
-				PathOnHost:   &imagePath,
+				PathOnHost:   &vmConfig.RootFSPath,
 				IsRootDevice: firecracker.Bool(true),
 				IsReadOnly:   firecracker.Bool(isReadOnly),
 			},
 		},
 		MachineCfg: models.MachineConfiguration{
-			MemSizeMib: firecracker.Int64(128),
-			VcpuCount:  firecracker.Int64(1),
+			MemSizeMib: firecracker.Int64(vmConfig.Memory),
+			VcpuCount:  firecracker.Int64(vmConfig.CPU),
 		},
 		KernelArgs: bootArgs,
 		NetworkInterfaces: []firecracker.NetworkInterface{
 			{
 				StaticConfiguration: &firecracker.StaticNetworkConfiguration{
-					HostDevName: tapDevice,
-					MacAddress:  macAddressstring,
+					HostDevName: vmConfig.TapDevice,
+					MacAddress:  vmConfig.MacAddress,
 				},
 			},
 		},
 	}
-	cmd := firecracker.VMCommandBuilder{}.WithBin("/usr/bin/firecracker").WithStdin(nil).WithStdout(logFile).WithStderr(logFile).WithSocketPath(socketPath).Build(ctx)
+	cmd := firecracker.VMCommandBuilder{}.WithBin("/usr/bin/firecracker").WithStdin(nil).WithStdout(logFile).WithStderr(logFile).WithSocketPath(vmConfig.SocketPath).Build(ctx)
 
 	machine, err := firecracker.NewMachine(ctx, cfg, firecracker.WithProcessRunner(cmd))
 	if err != nil {
