@@ -2,19 +2,42 @@ package helpers
 
 import (
 	"errors"
+	"fmt"
 	"net"
+	"sync"
 )
 
 type IPPool struct {
 	Subnet  string          `json:"subnet"`  // "10.0.0.0/24"
 	Gateway string          `json:"gateway"` // "10.0.0.1"
 	Used    map[string]bool `json:"used"`
+	mu      sync.Mutex
 }
 
 func (p *IPPool) Allocate() (string, error) {
-	_, network, _ := net.ParseCIDR(p.Subnet)
-	ip := cloneIP(network.IP)
-	for inc(ip); network.Contains(ip); inc(ip) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+
+	_, network, err := net.ParseCIDR(p.Subnet)
+	if err != nil {
+		return "", fmt.Errorf("invalid subnet %q: %w", p.Subnet, err)
+	}
+
+	if p.Used == nil {
+		p.Used = make(map[string]bool)
+	}
+
+	baseIP := network.IP
+	if v4 := baseIP.To4(); v4 != nil {
+		baseIP = v4
+	}
+	bcast := broadcastIP(network)
+
+	ip := cloneIP(baseIP)
+	for inc(ip) && network.Contains(ip) {
+		if bcast != nil && ip.Equal(bcast) {
+			continue
+		}
 		s := ip.String()
 		if s == p.Gateway {
 			continue
@@ -27,14 +50,42 @@ func (p *IPPool) Allocate() (string, error) {
 	return "", errors.New("pool exhausted")
 }
 
-func inc(ip net.IP) {
+func (p *IPPool) Release(ip string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	delete(p.Used, ip)
+}
+
+func broadcastIP(n *net.IPNet) net.IP {
+	ip := n.IP.To4()
+	if ip == nil {
+		return nil
+	}
+	ones, bits := n.Mask.Size()
+	if bits-ones < 2 {
+		return nil
+	}
+	mask := n.Mask
+	if len(mask) == net.IPv6len {
+		mask = mask[12:]
+	}
+	bcast := make(net.IP, net.IPv4len)
+	for i := range ip {
+		bcast[i] = ip[i] | ^mask[i]
+	}
+	return bcast
+}
+
+func inc(ip net.IP) bool {
 	for i := len(ip) - 1; i >= 0; i-- {
 		ip[i]++
 		if ip[i] != 0 {
-			break
+			return true
 		}
 	}
+	return false
 }
+
 func cloneIP(ip net.IP) net.IP {
 	clone := make(net.IP, len(ip))
 	copy(clone, ip)

@@ -1,9 +1,10 @@
 #!/bin/bash
+set -euo pipefail
 
 # Configuration and Parameter Checks
-IMAGE=$1
-OUTPUT_FILE=$2
-SIZE_MB=$3
+IMAGE=${1:-}
+OUTPUT_FILE=${2:-}
+SIZE_MB=${3:-}
 
 if [ -z "$IMAGE" ] || [ -z "$OUTPUT_FILE" ] || [ -z "$SIZE_MB" ]; then
     echo "Error: Missing arguments!"
@@ -12,20 +13,44 @@ if [ -z "$IMAGE" ] || [ -z "$OUTPUT_FILE" ] || [ -z "$SIZE_MB" ]; then
     exit 1
 fi
 
+if ! [[ "$SIZE_MB" =~ ^[1-9][0-9]*$ ]]; then
+    echo "Error: <size-in-mb> must be a positive integer (got '$SIZE_MB')."
+    exit 1
+fi
+
 # Ensure the script is run with sudo (mounting requires root privileges)
 if [ "$EUID" -ne 0 ]; then
-  echo "Error: This script must be run as root (use sudo)."
-  exit 1
+    echo "Error: This script must be run as root (use sudo)."
+    exit 1
 fi
 
-echo ">> Step 1: Parsing docker inspect to safely escape startup commands..."
-# map(@sh) ensures every distinct argument maintains its structural boundaries
-RUN_CMD=$(docker inspect "$IMAGE" | jq -r '.[0].Config.Cmd | map(@sh) | join(" ")')
+MOUNT_DIR=""
+CONTAINER_ID=""
 
-# Fallback to Entrypoint if the image doesn't define a default CMD
-if [ -z "$RUN_CMD" ] || [ "$RUN_CMD" == "null" ]; then
-    RUN_CMD=$(docker inspect "$IMAGE" | jq -r '.[0].Config.Entrypoint | map(@sh) | join(" ")')
+cleanup() {
+    if [ -n "$CONTAINER_ID" ]; then
+        docker rm -f "$CONTAINER_ID" > /dev/null 2>&1 || true
+    fi
+    if [ -n "$MOUNT_DIR" ]; then
+        if mountpoint -q "$MOUNT_DIR"; then
+            umount "$MOUNT_DIR" || true
+        fi
+        rm -rf "$MOUNT_DIR" || true
+    fi
+}
+trap cleanup EXIT
+
+echo ">> Step 1: Parsing docker inspect for startup command, env, and workdir..."
+INSPECT_JSON=$(docker inspect "$IMAGE")
+# Combine Entrypoint and Cmd using Docker's semantics, safely handling nulls.
+RUN_CMD=$(echo "$INSPECT_JSON" | jq -r '((.[0].Config.Entrypoint // []) + (.[0].Config.Cmd // [])) | map(@sh) | join(" ")')
+if [ -z "$RUN_CMD" ]; then
+    echo "Error: Docker image '$IMAGE' has neither Entrypoint nor Cmd configured."
+    exit 1
 fi
+
+ENV_EXPORTS=$(echo "$INSPECT_JSON" | jq -r '(.[0].Config.Env // [])[] | "export " + @sh')
+WORKDIR_CMD=$(echo "$INSPECT_JSON" | jq -r 'if (.[0].Config.WorkingDir // "") != "" then "cd " + (.[0].Config.WorkingDir | @sh) else "" end')
 
 echo "Safely escaped command: $RUN_CMD"
 
@@ -35,26 +60,32 @@ mkfs.ext4 -F "$OUTPUT_FILE" > /dev/null
 
 echo ">> Step 3: Mounting empty filesystem and exporting Docker data..."
 MOUNT_DIR=$(mktemp -d /tmp/rootfs_mount.XXXXXX)
-mount "$OUTPUT_FILE" "$MOUNT_DIR"
+mount -o loop "$OUTPUT_FILE" "$MOUNT_DIR"
 
 # Create a temporary container instance to export its files
 CONTAINER_ID=$(docker create "$IMAGE")
 docker export "$CONTAINER_ID" | tar -x -C "$MOUNT_DIR"
 docker rm "$CONTAINER_ID" > /dev/null
+CONTAINER_ID=""
 
-#echo ">> Step 4: Injecting custom /init bootstrap shell script..."
-sudo mkdir -p "$MOUNT_DIR/etc/init.d"
-cat << EOF > "$MOUNT_DIR/etc/init.d/rcS"
+echo ">> Step 4: Injecting custom /sbin/init bootstrap shell script..."
+mkdir -p "$MOUNT_DIR/sbin" "$MOUNT_DIR/proc" "$MOUNT_DIR/sys"
+rm -f "$MOUNT_DIR/sbin/init"
+cat << EOF > "$MOUNT_DIR/sbin/init"
 #!/bin/sh
 # Mount essential Linux virtual file systems
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 
-# Bring up the loopback interface inside the VM
-ip link set eth0 up
+# Bring up loopback and eth0 interfaces inside the VM if ip is available
+if command -v ip >/dev/null 2>&1; then
+    ip link set lo up || true
+    ip link set eth0 up || true
+fi
 
-# Match the default internal port variable for crccheck/hello-world
-export PORT=8000
+# Export container environment variables
+${ENV_EXPORTS}
+${WORKDIR_CMD}
 
 echo "============================================="
 echo "  Welcome to your Firecracker Engine MicroVM  "
@@ -65,12 +96,11 @@ echo "Launching container application safely..."
 exec $RUN_CMD
 EOF
 
-# Make the init process script executable
-chmod +x "$MOUNT_DIR/etc/init.d/rcS" # Make the init process script executable
-
+chmod +x "$MOUNT_DIR/sbin/init"
 
 echo ">> Step 5: Unmounting safely and cleaning up host hooks..."
 umount "$MOUNT_DIR"
 rm -rf "$MOUNT_DIR"
+MOUNT_DIR=""
 
 echo ">> Success! File generated at: $OUTPUT_FILE"

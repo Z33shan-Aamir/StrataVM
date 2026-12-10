@@ -18,7 +18,6 @@ var rootCmd = &cobra.Command{
 // -----
 var (
 	bridgeIP string
-	id       string
 	tenant   string
 	tap      string
 	ip       string
@@ -31,7 +30,7 @@ var (
 // logger
 var logger = log.NewWithOptions(os.Stderr, log.Options{
 	TimeFormat:   time.Kitchen,
-	Prefix:       "StaratVM Cli",
+	Prefix:       "StrataVM CLI",
 	ReportCaller: true,
 })
 
@@ -41,7 +40,7 @@ var logger = log.NewWithOptions(os.Stderr, log.Options{
 
 var tenantCmd = &cobra.Command{
 	Use:   "tenant",
-	Short: "Start a VM",
+	Short: "Manage tenants",
 }
 
 var tenantCreateCmd = &cobra.Command{
@@ -53,36 +52,35 @@ var tenantCreateCmd = &cobra.Command{
 
 var tenantDeleteCmd = &cobra.Command{
 	Use:   "delete <id>",
-	Short: "delete a tenant",
+	Short: "Delete a tenant",
 	Args:  cobra.ExactArgs(1),
 }
 
 // -------
-
 // vm
-
 // -------
 
 var vmCmd = &cobra.Command{
 	Use:   "vm",
-	Short: "Manage vm",
+	Short: "Manage VMs",
 }
 
 var vmRunCmd = &cobra.Command{
-	Use:   "run <arguments>",
-	Short: "start a vm",
+	Use:   "run",
+	Short: "Start a VM",
 	RunE:  runVMCreate,
 }
 
 var vmKillCmd = &cobra.Command{
 	Use:   "kill <id>",
 	Short: "Kill running VM",
+	Args:  cobra.ExactArgs(1),
 }
 
 func init() {
 	// adding the tenant commands
-	tenantCreateCmd.Flags().StringVarP(&bridgeIP, "bridge-ip", "b", "", "Entere Bridge IP with CIDR notation")
-	tenantDeleteCmd.Flags().StringVar(&id, "id", "", "enter the vm id")
+	tenantCreateCmd.Flags().StringVarP(&bridgeIP, "bridge-ip", "b", "", "Bridge IP with CIDR notation")
+	_ = tenantCreateCmd.MarkFlagRequired("bridge-ip")
 
 	// vm lifecycle
 	vmRunCmd.Flags().StringVar(&tenant, "tenant", "", "Tenant name")
@@ -101,7 +99,6 @@ func init() {
 	// registering the subcommands
 	rootCmd.AddCommand(tenantCmd)
 	rootCmd.AddCommand(vmCmd)
-
 }
 
 func Execute() {

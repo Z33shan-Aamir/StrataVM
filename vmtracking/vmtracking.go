@@ -2,21 +2,26 @@ package vmtracking
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
-	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/charmbracelet/log"
 )
 
+var ErrVMNotFound = errors.New("vm not found")
+
 type Tracker struct {
-	Logger *log.Logger
-	File   *os.File
-	Data   []VMDetails
-	RWMu   *sync.RWMutex
+	Logger   *log.Logger
+	FilePath string
+	lockFile *os.File
+	Data     []VMDetails
+	RWMu     *sync.RWMutex
 }
 
 type VMDetails struct {
@@ -25,8 +30,8 @@ type VMDetails struct {
 	Status string `json:"status"`
 
 	CreatedAt time.Time `json:"created_at"`
-	StartedAt time.Time `json:"started_at,omitempty"`
-	StoppedAt time.Time `json:"stopped_at,omitempty"`
+	StartedAt time.Time `json:"started_at,omitzero"`
+	StoppedAt time.Time `json:"stopped_at,omitzero"`
 
 	// Compute
 	VCPUCount int   `json:"vcpu_count"`
@@ -50,48 +55,141 @@ func New() (Tracker, error) {
 	logger := log.NewWithOptions(os.Stderr, log.Options{
 		TimeFormat:   time.Kitchen,
 		ReportCaller: true,
-		Prefix:       "Init From",
+		Prefix:       "VMTracker",
 	})
 
-	jsonFile, err := os.OpenFile(os.Getenv("JSON_FILE_PATH"), os.O_CREATE|os.O_RDWR, 0644)
+	filePath := os.Getenv("JSON_FILE_PATH")
+	if filePath == "" {
+		return Tracker{}, errors.New("JSON_FILE_PATH environment variable is not set")
+	}
+
+	dir := filepath.Dir(filePath)
+	if err := os.MkdirAll(dir, 0755); err != nil {
+		logger.Error("Could not create tracking directory", "dir", dir, "err", err)
+		return Tracker{}, fmt.Errorf("could not create tracking directory: %w", err)
+	}
+
+	// Ensure the backing JSON file exists.
+	f, err := os.OpenFile(filePath, os.O_CREATE|os.O_RDWR, 0644)
 	if err != nil {
-		logger.Error("Could not create or get file", "err", err)
+		logger.Error("Could not create or open file", "path", filePath, "err", err)
+		return Tracker{}, err
+	}
+	if err := f.Close(); err != nil {
 		return Tracker{}, err
 	}
 
-	return Tracker{
-		File:   jsonFile,
-		Logger: logger,
-		Data:   make([]VMDetails, 0),
-		RWMu:   &sync.RWMutex{},
+	lockFile, err := os.OpenFile(filePath+".lock", os.O_CREATE|os.O_RDWR, 0644)
+	if err != nil {
+		logger.Error("Could not open lock file", "err", err)
+		return Tracker{}, err
+	}
+
+	t := Tracker{
+		FilePath: filePath,
+		lockFile: lockFile,
+		Logger:   logger,
+		Data:     make([]VMDetails, 0),
+		RWMu:     &sync.RWMutex{},
+	}
+
+	if err := t.LoadData(); err != nil {
+		_ = lockFile.Close()
+		return Tracker{}, err
+	}
+
+	return t, nil
+}
+
+func (t *Tracker) Close() error {
+	if t.lockFile == nil {
+		return nil
+	}
+	return t.lockFile.Close()
+}
+
+func (t *Tracker) lockFileAccess(exclusive bool) (func(), error) {
+	if t.lockFile == nil {
+		return func() {}, nil
+	}
+	how := syscall.LOCK_SH
+	if exclusive {
+		how = syscall.LOCK_EX
+	}
+	if err := syscall.Flock(int(t.lockFile.Fd()), how); err != nil {
+		return nil, fmt.Errorf("could not acquire file lock: %w", err)
+	}
+	return func() {
+		_ = syscall.Flock(int(t.lockFile.Fd()), syscall.LOCK_UN)
 	}, nil
 }
 
 func (t *Tracker) writeAll(datas []VMDetails) error {
-	if _, err := t.File.Seek(0, io.SeekStart); err != nil {
+	if datas == nil {
+		datas = make([]VMDetails, 0)
+	}
+
+	dir := filepath.Dir(t.FilePath)
+	tmpFile, err := os.CreateTemp(dir, ".vms-*.tmp")
+	if err != nil {
 		return err
 	}
-	if err := t.File.Truncate(0); err != nil {
+	tmpPath := tmpFile.Name()
+	cleanup := true
+	defer func() {
+		if cleanup {
+			_ = os.Remove(tmpPath)
+		}
+	}()
+
+	if err := json.NewEncoder(tmpFile).Encode(datas); err != nil {
+		_ = tmpFile.Close()
 		return err
 	}
-	return json.NewEncoder(t.File).Encode(datas)
+	if err := tmpFile.Sync(); err != nil {
+		_ = tmpFile.Close()
+		return err
+	}
+	if err := tmpFile.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(tmpPath, 0644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpPath, t.FilePath); err != nil {
+		return err
+	}
+	cleanup = false
+	return nil
 }
 
 func (t *Tracker) readAll() ([]VMDetails, error) {
-	if _, err := t.File.Seek(0, io.SeekStart); err != nil {
+	raw, err := os.ReadFile(t.FilePath)
+	if err != nil {
 		return nil, err
 	}
-	var data []VMDetails
-	err := json.NewDecoder(t.File).Decode(&data)
-	if err == io.EOF {
+	if len(raw) == 0 {
 		return make([]VMDetails, 0), nil
 	}
-	return data, err
+	var data []VMDetails
+	if err := json.Unmarshal(raw, &data); err != nil {
+		return nil, err
+	}
+	if data == nil {
+		return make([]VMDetails, 0), nil
+	}
+	return data, nil
 }
 
 func (t *Tracker) AddVM(data VMDetails) error {
 	t.RWMu.Lock()
 	defer t.RWMu.Unlock()
+
+	unlock, err := t.lockFileAccess(true)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 
 	datas, err := t.readAll()
 	if err != nil {
@@ -108,17 +206,23 @@ func (t *Tracker) AddVM(data VMDetails) error {
 	return nil
 }
 
-// get the cached data
+// GetData returns a copy of the cached VM list.
 func (t *Tracker) GetData() []VMDetails {
 	t.RWMu.RLock()
 	defer t.RWMu.RUnlock()
-	return t.Data
+	return slices.Clone(t.Data)
 }
 
-// loads data from file into file manually
+// LoadData loads VM data from the backing JSON file into memory.
 func (t *Tracker) LoadData() error {
 	t.RWMu.Lock()
 	defer t.RWMu.Unlock()
+
+	unlock, err := t.lockFileAccess(false)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 
 	datas, err := t.readAll()
 	if err != nil {
@@ -129,20 +233,31 @@ func (t *Tracker) LoadData() error {
 	return nil
 }
 
-func (t *Tracker) RemoveVM(bridge, vmName string) error {
+func (t *Tracker) RemoveVM(bridge, vmID string) error {
 	t.RWMu.Lock()
 	defer t.RWMu.Unlock()
+
+	unlock, err := t.lockFileAccess(true)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 
 	datas, err := t.readAll()
 	if err != nil {
 		return fmt.Errorf("could not read data from file: %w", err)
 	}
 
+	found := false
 	for index, data := range datas {
-		if data.Bridge == bridge && data.VMID == vmName {
+		if data.Bridge == bridge && data.VMID == vmID {
 			datas = slices.Delete(datas, index, index+1)
+			found = true
 			break
 		}
+	}
+	if !found {
+		return fmt.Errorf("%w: bridge=%s id=%s", ErrVMNotFound, bridge, vmID)
 	}
 
 	if err := t.writeAll(datas); err != nil {
@@ -157,26 +272,43 @@ func (t *Tracker) UpdateData(datas []VMDetails) error {
 	t.RWMu.Lock()
 	defer t.RWMu.Unlock()
 
+	unlock, err := t.lockFileAccess(true)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	if datas == nil {
+		datas = make([]VMDetails, 0)
+	}
+
 	if err := t.writeAll(datas); err != nil {
 		return fmt.Errorf("could not write updated data to file: %w", err)
 	}
 
-	t.Data = datas
+	t.Data = slices.Clone(datas)
 	return nil
 }
 
-// checks if the vm id is present inside
-func (t *Tracker) CheckDBForID(VMID string) (bool, error) {
+// CheckDBForID reports whether a VM with the given VMID exists in the JSON file.
+func (t *Tracker) CheckDBForID(vmID string) (bool, error) {
 	t.RWMu.RLock()
 	defer t.RWMu.RUnlock()
+
+	unlock, err := t.lockFileAccess(false)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+
 	datas, err := t.readAll()
 	if err != nil {
 		return false, err
 	}
 	for _, data := range datas {
-		if data.VMID != VMID {
-			return false, nil
+		if data.VMID == vmID {
+			return true, nil
 		}
 	}
-	return true, nil
+	return false, nil
 }

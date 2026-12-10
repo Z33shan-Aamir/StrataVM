@@ -2,8 +2,11 @@ package vm
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -11,17 +14,18 @@ import (
 	"github.com/charmbracelet/log"
 	"github.com/firecracker-microvm/firecracker-go-sdk"
 	"github.com/firecracker-microvm/firecracker-go-sdk/client/models"
-	"github.com/joho/godotenv"
 )
 
 // TODO: github.com/moby/moby/pkg/namesgenerator use this to assign names if name already exists or conflict
 
 type VM struct {
-	Network network.Network
-	Machine *firecracker.Machine
-	Logger  *log.Logger
-	Ctx     context.Context
-	Cancel  context.CancelFunc
+	Network    network.Network
+	Machine    *firecracker.Machine
+	Logger     *log.Logger
+	Ctx        context.Context
+	Cancel     context.CancelFunc
+	logFile    *os.File
+	socketPath string
 }
 
 type MachineConfig struct {
@@ -42,22 +46,92 @@ type MachineConfig struct {
 	RootFSPath string
 }
 
-func init() {
-	godotenv.Load()
+func validateVMConfig(cfg MachineConfig) error {
+	if cfg.VMName == "" || strings.ContainsAny(cfg.VMName, `/\`) || strings.Contains(cfg.VMName, "..") {
+		return fmt.Errorf("invalid VM name %q", cfg.VMName)
+	}
+	if cfg.SocketPath == "" {
+		return errors.New("socket path must not be empty")
+	}
+	if cfg.RootFSPath == "" {
+		return errors.New("rootfs path must not be empty")
+	}
+	if cfg.CPU <= 0 {
+		return fmt.Errorf("invalid vCPU count %d: must be positive", cfg.CPU)
+	}
+	if cfg.Memory <= 0 {
+		return fmt.Errorf("invalid memory size %d MiB: must be positive", cfg.Memory)
+	}
+	return nil
 }
 
-func New(vmConfig MachineConfig, Network network.Network, isReadOnly bool, vCPUCount int, memSize int64) (VM, error) {
-	// creating the logger
+func resolveFirecrackerBin() (string, error) {
+	if p, err := exec.LookPath("firecracker"); err == nil {
+		return p, nil
+	}
+	const fallback = "/usr/bin/firecracker"
+	if _, err := os.Stat(fallback); err == nil {
+		return fallback, nil
+	}
+	return "", errors.New("firecracker binary not found in PATH or /usr/bin/firecracker")
+}
+
+func removeStaleSocket(socketPath string) error {
+	fi, err := os.Stat(socketPath)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("could not stat socket path %q: %w", socketPath, err)
+	}
+	if fi.Mode()&os.ModeSocket == 0 {
+		return fmt.Errorf("socket path %q already exists and is not a socket", socketPath)
+	}
+	if err := os.Remove(socketPath); err != nil {
+		return fmt.Errorf("could not remove stale socket %q: %w", socketPath, err)
+	}
+	return nil
+}
+
+func New(vmConfig MachineConfig, net network.Network, isReadOnly bool) (VM, error) {
 	logger := log.NewWithOptions(os.Stderr, log.Options{
 		TimeFormat:   time.Kitchen,
-		Prefix:       "VM stuff",
+		Prefix:       "VM",
 		ReportCaller: true,
 	})
 
-	// creating log files for the
-	logFile, err := os.OpenFile(fmt.Sprintf("./logs/%s_logs.log", vmConfig.VMName), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	if err := validateVMConfig(vmConfig); err != nil {
+		return VM{}, err
+	}
+
+	kernelPath := os.Getenv("KERNEL_PATH")
+	if kernelPath == "" {
+		return VM{}, errors.New("KERNEL_PATH environment variable is not set")
+	}
+
+	fcBin, err := resolveFirecrackerBin()
 	if err != nil {
-		logger.Fatal("Could not create log file", "file", logFile.Name)
+		return VM{}, err
+	}
+
+	if err := removeStaleSocket(vmConfig.SocketPath); err != nil {
+		return VM{}, err
+	}
+
+	logDir := "./logs"
+	if err := os.MkdirAll(logDir, 0755); err != nil {
+		return VM{}, fmt.Errorf("could not create logs directory: %w", err)
+	}
+
+	logPath := filepath.Join(logDir, fmt.Sprintf("%s_logs.log", vmConfig.VMName))
+	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	if err != nil {
+		return VM{}, fmt.Errorf("could not create log file %q: %w", logPath, err)
+	}
+
+	rootMode := "rw"
+	if isReadOnly {
+		rootMode = "ro"
 	}
 
 	// boot arguments for the vm
@@ -67,20 +141,19 @@ func New(vmConfig MachineConfig, Network network.Network, isReadOnly bool, vCPUC
 		"panic=1",
 		"pci=off",
 		"nomodules",
-		"rw",
+		rootMode,
 		fmt.Sprintf("ip=%s::%s:%s::eth0:off", vmConfig.TapIP, vmConfig.GatewayIP, vmConfig.SubnetMask),
 	}, " ")
-	ctx := context.Background()
-	ctx, cancel := context.WithCancel(ctx)
-	cfg := firecracker.Config{
 
-		VMID:            *firecracker.String(vmConfig.VMName),
+	ctx, cancel := context.WithCancel(context.Background())
+	cfg := firecracker.Config{
+		VMID:            vmConfig.VMName,
 		SocketPath:      vmConfig.SocketPath,
-		KernelImagePath: os.Getenv("KERNEL_PATH"),
+		KernelImagePath: kernelPath,
 		Drives: []models.Drive{
 			{
 				DriveID:      firecracker.String("1"),
-				PathOnHost:   &vmConfig.RootFSPath,
+				PathOnHost:   firecracker.String(vmConfig.RootFSPath),
 				IsRootDevice: firecracker.Bool(true),
 				IsReadOnly:   firecracker.Bool(isReadOnly),
 			},
@@ -99,19 +172,30 @@ func New(vmConfig MachineConfig, Network network.Network, isReadOnly bool, vCPUC
 			},
 		},
 	}
-	cmd := firecracker.VMCommandBuilder{}.WithBin("/usr/bin/firecracker").WithStdin(nil).WithStdout(logFile).WithStderr(logFile).WithSocketPath(vmConfig.SocketPath).Build(ctx)
+
+	cmd := firecracker.VMCommandBuilder{}.
+		WithBin(fcBin).
+		WithStdin(nil).
+		WithStdout(logFile).
+		WithStderr(logFile).
+		WithSocketPath(vmConfig.SocketPath).
+		Build(ctx)
 
 	machine, err := firecracker.NewMachine(ctx, cfg, firecracker.WithProcessRunner(cmd))
 	if err != nil {
 		cancel()
+		_ = logFile.Close()
 		return VM{}, err
 	}
+
 	return VM{
-		Cancel:  cancel,
-		Ctx:     ctx,
-		Machine: machine,
-		Network: Network,
-		Logger:  logger,
+		Cancel:     cancel,
+		Ctx:        ctx,
+		Machine:    machine,
+		Network:    net,
+		Logger:     logger,
+		logFile:    logFile,
+		socketPath: vmConfig.SocketPath,
 	}, nil
 }
 
@@ -126,9 +210,34 @@ func (vm *VM) Start() error {
 }
 
 func (vm *VM) Stop() error {
-	if err := vm.Machine.StopVMM(); err != nil {
-		vm.Logger.Error("Could Not Stop VM", "err", err)
-		return err
+	var errs []error
+
+	if vm.Machine != nil {
+		if err := vm.Machine.StopVMM(); err != nil {
+			vm.Logger.Error("Could not stop VM", "err", err)
+			errs = append(errs, err)
+		}
+	}
+
+	if vm.Cancel != nil {
+		vm.Cancel()
+	}
+
+	if vm.logFile != nil {
+		if err := vm.logFile.Close(); err != nil {
+			errs = append(errs, fmt.Errorf("could not close VM log file: %w", err))
+		}
+		vm.logFile = nil
+	}
+
+	if vm.socketPath != "" {
+		if err := removeStaleSocket(vm.socketPath); err != nil {
+			errs = append(errs, err)
+		}
+	}
+
+	if len(errs) > 0 {
+		return errors.Join(errs...)
 	}
 
 	vm.Logger.Info("Machine has been stopped")
