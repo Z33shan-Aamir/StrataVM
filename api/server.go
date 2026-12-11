@@ -1,0 +1,221 @@
+package api
+
+import (
+	"errors"
+	"strings"
+	"time"
+
+	"github.com/Z33shan-Aamir/StrataVM/sandbox"
+	"github.com/gofiber/fiber/v2"
+	"github.com/gofiber/fiber/v2/middleware/cors"
+	"github.com/gofiber/fiber/v2/middleware/recover"
+)
+
+type Server struct {
+	app *fiber.App
+	svc sandbox.Service
+}
+
+func NewServer(svc sandbox.Service, quiet bool) *Server {
+	app := fiber.New(fiber.Config{
+		AppName:               "StrataVM Sandbox Engine",
+		Immutable:             true, // prevent fasthttp buffer reuse from mutating params/queries
+		ReadTimeout:           70 * time.Second,
+		WriteTimeout:          70 * time.Second,
+		BodyLimit:             10 * 1024 * 1024,
+		DisableStartupMessage: quiet,
+	})
+
+	app.Use(recover.New())
+	app.Use(func(c *fiber.Ctx) error {
+		// Support Chrome/Edge Private Network Access preflights when accessing localhost:8090
+		if c.Get("Access-Control-Request-Private-Network") == "true" {
+			c.Set("Access-Control-Allow-Private-Network", "true")
+		}
+		return c.Next()
+	})
+	app.Use(cors.New(cors.Config{
+		AllowOrigins: "*",
+		AllowHeaders: "", // empty => Fiber echoes all requested Access-Control-Request-Headers
+		AllowMethods: "GET,POST,PUT,PATCH,DELETE,HEAD,OPTIONS",
+		MaxAge:       86400,
+	}))
+
+	s := &Server{app: app, svc: svc}
+	s.registerRoutes()
+	return s
+}
+
+func (s *Server) App() *fiber.App {
+	return s.app
+}
+
+func (s *Server) Listen(addr string) error {
+	return s.app.Listen(addr)
+}
+
+func (s *Server) Shutdown() error {
+	return s.app.ShutdownWithTimeout(5 * time.Second)
+}
+
+func respondError(c *fiber.Ctx, err error) error {
+	status := fiber.StatusInternalServerError
+	switch {
+	case errors.Is(err, sandbox.ErrSandboxNotFound):
+		status = fiber.StatusNotFound
+	case errors.Is(err, sandbox.ErrCapacityReached):
+		status = fiber.StatusTooManyRequests
+	}
+	return c.Status(status).JSON(fiber.Map{
+		"error": err.Error(),
+	})
+}
+
+func (s *Server) registerRoutes() {
+	apiGroup := s.app.Group("/api")
+
+	apiGroup.Get("/health", func(c *fiber.Ctx) error {
+		return c.JSON(s.svc.Health())
+	})
+
+	apiGroup.Post("/sandboxes", func(c *fiber.Ctx) error {
+		var req sandbox.CreateRequest
+		if len(c.Body()) > 0 {
+			if err := c.BodyParser(&req); err != nil {
+				return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid request body: " + err.Error()})
+			}
+		}
+		if req.TenantID == "" {
+			req.TenantID = strings.TrimSpace(c.Get("X-Tenant-ID"))
+		}
+		info, err := s.svc.Create(c.UserContext(), req)
+		if err != nil {
+			return respondError(c, err)
+		}
+		return c.Status(fiber.StatusCreated).JSON(info)
+	})
+
+	apiGroup.Get("/sandboxes", func(c *fiber.Ctx) error {
+		tenantID := strings.TrimSpace(c.Query("tenant_id"))
+		if tenantID == "" {
+			tenantID = strings.TrimSpace(c.Get("X-Tenant-ID"))
+		}
+		list := s.svc.List(tenantID)
+		return c.JSON(fiber.Map{
+			"sandboxes": list,
+			"count":     len(list),
+		})
+	})
+
+	apiGroup.Delete("/sandboxes", func(c *fiber.Ctx) error {
+		destroyed := s.svc.DestroyAll()
+		return c.JSON(fiber.Map{"destroyed": destroyed})
+	})
+
+	apiGroup.Get("/sandboxes/:id", func(c *fiber.Ctx) error {
+		info, err := s.svc.Get(c.Params("id"))
+		if err != nil {
+			return respondError(c, err)
+		}
+		return c.JSON(info)
+	})
+
+	apiGroup.Delete("/sandboxes/:id", func(c *fiber.Ctx) error {
+		if err := s.svc.Destroy(c.Params("id")); err != nil {
+			return respondError(c, err)
+		}
+		return c.JSON(fiber.Map{"deleted": c.Params("id")})
+	})
+
+	apiGroup.Post("/sandboxes/:id/internet", func(c *fiber.Ctx) error {
+		var body struct {
+			AllowInternet bool `json:"allow_internet"`
+		}
+		if err := c.BodyParser(&body); err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid request body: " + err.Error()})
+		}
+		info, err := s.svc.SetInternet(c.Params("id"), body.AllowInternet)
+		if err != nil {
+			return respondError(c, err)
+		}
+		return c.JSON(info)
+	})
+
+	apiGroup.Post("/sandboxes/:id/exec", func(c *fiber.Ctx) error {
+		var req sandbox.ExecRequest
+		if err := c.BodyParser(&req); err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid request body: " + err.Error()})
+		}
+		if len(req.Command) == 0 && strings.TrimSpace(req.Code) == "" {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "either 'code' or 'command' is required"})
+		}
+		res, err := s.svc.Exec(c.UserContext(), c.Params("id"), req)
+		if err != nil {
+			return respondError(c, err)
+		}
+		return c.JSON(res)
+	})
+
+	apiGroup.Get("/sandboxes/:id/files", func(c *fiber.Ctx) error {
+		files, err := s.svc.ListFiles(c.UserContext(), c.Params("id"))
+		if err != nil {
+			return respondError(c, err)
+		}
+		return c.JSON(fiber.Map{"files": files})
+	})
+
+	apiGroup.Get("/sandboxes/:id/files/content", func(c *fiber.Ctx) error {
+		relPath := strings.TrimSpace(c.Query("path"))
+		if relPath == "" {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "missing 'path' query parameter"})
+		}
+		fc, err := s.svc.ReadFile(c.UserContext(), c.Params("id"), relPath)
+		if err != nil {
+			return respondError(c, err)
+		}
+		return c.JSON(fc)
+	})
+
+	apiGroup.Post("/sandboxes/:id/files", func(c *fiber.Ctx) error {
+		var req sandbox.WriteFileRequest
+		if err := c.BodyParser(&req); err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid request body: " + err.Error()})
+		}
+		if strings.TrimSpace(req.Path) == "" {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "'path' is required"})
+		}
+		if err := s.svc.WriteFile(c.UserContext(), c.Params("id"), req); err != nil {
+			return respondError(c, err)
+		}
+		return c.JSON(fiber.Map{"written": req.Path})
+	})
+
+	apiGroup.Delete("/sandboxes/:id/files", func(c *fiber.Ctx) error {
+		relPath := strings.TrimSpace(c.Query("path"))
+		if relPath == "" {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "missing 'path' query parameter"})
+		}
+		if err := s.svc.DeleteFile(c.UserContext(), c.Params("id"), relPath); err != nil {
+			return respondError(c, err)
+		}
+		return c.JSON(fiber.Map{"deleted": relPath})
+	})
+
+	apiGroup.Post("/run", func(c *fiber.Ctx) error {
+		var req sandbox.RunOnceRequest
+		if err := c.BodyParser(&req); err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid request body: " + err.Error()})
+		}
+		if len(req.Command) == 0 && strings.TrimSpace(req.Code) == "" {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "either 'code' or 'command' is required"})
+		}
+		if req.TenantID == "" {
+			req.TenantID = strings.TrimSpace(c.Get("X-Tenant-ID"))
+		}
+		res, err := s.svc.RunOnce(c.UserContext(), req)
+		if err != nil {
+			return respondError(c, err)
+		}
+		return c.JSON(res)
+	})
+}

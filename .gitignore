@@ -3,3 +3,11 @@ dummy/
 *.ext4
 logs/
 *.json
+*.lock
+strata
+bin/
+data/
+web/node_modules/
+web/.svelte-kit/
+web/build/
+web/.env

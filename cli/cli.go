@@ -10,95 +10,121 @@ import (
 
 var rootCmd = &cobra.Command{
 	Use:   "strata",
-	Short: "Firecracker Based VM orchestration engine",
+	Short: "Firecracker microVM AI Sandbox Engine",
 }
 
-// -----
-// variables
-// -----
 var (
-	bridgeIP string
-	tenant   string
-	tap      string
-	ip       string
-	gateway  string
-	image    string
-	cpus     int
-	mem      int
+	apiURL     string
+	servePort  int
+	tenant     string
+	cpus       int64
+	mem        int64
+	ttlSec     int
+	noInternet bool
+	lang       string
+	code       string
+	timeoutMs  int
+	killAll    bool
 )
 
-// logger
 var logger = log.NewWithOptions(os.Stderr, log.Options{
 	TimeFormat:   time.Kitchen,
 	Prefix:       "StrataVM CLI",
-	ReportCaller: true,
+	ReportCaller: false,
 })
 
-// -------
-// tenant
-// -------
+var serveCmd = &cobra.Command{
+	Use:   "serve",
+	Short: "Start the StrataVM Go Fiber sandbox daemon (requires sudo)",
+	RunE:  runServe,
+}
+
+var sandboxCmd = &cobra.Command{
+	Use:     "sandbox",
+	Aliases: []string{"vm"},
+	Short:   "Create, run code in, and manage Firecracker AI sandboxes",
+}
+
+var sandboxCreateCmd = &cobra.Command{
+	Use:   "create",
+	Short: "Boot a stateful Firecracker AI sandbox",
+	RunE:  runSandboxCreate,
+}
+
+var sandboxListCmd = &cobra.Command{
+	Use:   "list",
+	Short: "List active sandboxes",
+	RunE:  runSandboxList,
+}
+
+var sandboxExecCmd = &cobra.Command{
+	Use:   "exec <sandbox-id>",
+	Short: "Execute Python or Shell code inside a running sandbox",
+	Args:  cobra.ExactArgs(1),
+	RunE:  runSandboxExec,
+}
+
+var sandboxRunCmd = &cobra.Command{
+	Use:   "run",
+	Short: "Boot an ephemeral microVM, execute code once, and destroy it",
+	RunE:  runSandboxRunOnce,
+}
+
+var sandboxKillCmd = &cobra.Command{
+	Use:   "kill [sandbox-id]",
+	Short: "Destroy a running sandbox (or --all)",
+	Args:  cobra.MaximumNArgs(1),
+	RunE:  runSandboxKill,
+}
 
 var tenantCmd = &cobra.Command{
 	Use:   "tenant",
-	Short: "Manage tenants",
+	Short: "Inspect logical tenants and resource usage",
 }
 
-var tenantCreateCmd = &cobra.Command{
-	Use:   "create <name>",
-	Short: "Create a tenant",
-	Args:  cobra.ExactArgs(1),
-	RunE:  runTenantCreate,
-}
-
-var tenantDeleteCmd = &cobra.Command{
-	Use:   "delete <id>",
-	Short: "Delete a tenant",
-	Args:  cobra.ExactArgs(1),
-}
-
-// -------
-// vm
-// -------
-
-var vmCmd = &cobra.Command{
-	Use:   "vm",
-	Short: "Manage VMs",
-}
-
-var vmRunCmd = &cobra.Command{
-	Use:   "run",
-	Short: "Start a VM",
-	RunE:  runVMCreate,
-}
-
-var vmKillCmd = &cobra.Command{
-	Use:   "kill <id>",
-	Short: "Kill running VM",
-	Args:  cobra.ExactArgs(1),
+var tenantListCmd = &cobra.Command{
+	Use:   "list",
+	Short: "List active logical tenants and their sandbox counts",
+	RunE:  runTenantList,
 }
 
 func init() {
-	// adding the tenant commands
-	tenantCreateCmd.Flags().StringVarP(&bridgeIP, "bridge-ip", "b", "", "Bridge IP with CIDR notation")
-	_ = tenantCreateCmd.MarkFlagRequired("bridge-ip")
+	defaultAPI := os.Getenv("STRATA_API_URL")
+	if defaultAPI == "" {
+		defaultAPI = "http://localhost:8090"
+	}
+	rootCmd.PersistentFlags().StringVar(&apiURL, "api-url", defaultAPI, "StrataVM daemon base URL")
 
-	// vm lifecycle
-	vmRunCmd.Flags().StringVar(&tenant, "tenant", "", "Tenant name")
-	vmRunCmd.Flags().StringVar(&tap, "tap", "", "TAP device name")
-	vmRunCmd.Flags().StringVar(&ip, "ip", "", "VM IP address")
-	vmRunCmd.Flags().StringVar(&gateway, "gateway", "", "Gateway IP")
-	vmRunCmd.Flags().StringVar(&image, "image", "", "Root image path")
-	vmRunCmd.Flags().IntVar(&cpus, "cpus", 1, "vCPU count")
-	vmRunCmd.Flags().IntVar(&mem, "mem", 128, "Memory in MB")
+	serveCmd.Flags().IntVarP(&servePort, "port", "p", 8090, "HTTP listen port for Go Fiber API")
 
-	tenantCmd.AddCommand(tenantCreateCmd)
-	tenantCmd.AddCommand(tenantDeleteCmd)
-	vmCmd.AddCommand(vmRunCmd)
-	vmCmd.AddCommand(vmKillCmd)
+	sandboxCreateCmd.Flags().StringVar(&tenant, "tenant", "default", "Logical tenant ID (any length, e.g. Firebase UID)")
+	sandboxCreateCmd.Flags().Int64Var(&cpus, "cpus", 1, "vCPU count (1, 2, or 4)")
+	sandboxCreateCmd.Flags().Int64Var(&mem, "mem", 256, "Memory in MiB (128-2048)")
+	sandboxCreateCmd.Flags().IntVar(&ttlSec, "ttl", 600, "Idle TTL in seconds")
+	sandboxCreateCmd.Flags().BoolVar(&noInternet, "no-internet", false, "Air-gap this sandbox from outbound internet")
 
-	// registering the subcommands
-	rootCmd.AddCommand(tenantCmd)
-	rootCmd.AddCommand(vmCmd)
+	sandboxListCmd.Flags().StringVar(&tenant, "tenant", "", "Filter by logical tenant ID")
+
+	sandboxExecCmd.Flags().StringVarP(&lang, "lang", "l", "python", "Language (python, sh, bash)")
+	sandboxExecCmd.Flags().StringVarP(&code, "code", "c", "", "Code snippet to execute")
+	sandboxExecCmd.Flags().IntVar(&timeoutMs, "timeout", 15000, "Execution timeout in milliseconds")
+	_ = sandboxExecCmd.MarkFlagRequired("code")
+
+	sandboxRunCmd.Flags().StringVar(&tenant, "tenant", "default", "Logical tenant ID")
+	sandboxRunCmd.Flags().StringVarP(&lang, "lang", "l", "python", "Language (python, sh, bash)")
+	sandboxRunCmd.Flags().StringVarP(&code, "code", "c", "", "Code snippet to execute")
+	sandboxRunCmd.Flags().Int64Var(&cpus, "cpus", 1, "vCPU count")
+	sandboxRunCmd.Flags().Int64Var(&mem, "mem", 256, "Memory in MiB")
+	sandboxRunCmd.Flags().IntVar(&timeoutMs, "timeout", 15000, "Execution timeout in milliseconds")
+	sandboxRunCmd.Flags().BoolVar(&noInternet, "no-internet", false, "Air-gap this ephemeral sandbox")
+	_ = sandboxRunCmd.MarkFlagRequired("code")
+
+	sandboxKillCmd.Flags().BoolVar(&killAll, "all", false, "Destroy all running sandboxes")
+
+	sandboxCmd.AddCommand(sandboxCreateCmd, sandboxListCmd, sandboxExecCmd, sandboxRunCmd, sandboxKillCmd)
+	tenantCmd.AddCommand(tenantListCmd)
+
+	rootCmd.AddCommand(serveCmd, sandboxCmd, tenantCmd)
 }
 
 func Execute() {

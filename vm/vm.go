@@ -56,8 +56,8 @@ func validateVMConfig(cfg MachineConfig) error {
 	if cfg.RootFSPath == "" {
 		return errors.New("rootfs path must not be empty")
 	}
-	if cfg.CPU <= 0 {
-		return fmt.Errorf("invalid vCPU count %d: must be positive", cfg.CPU)
+	if cfg.CPU < 1 || cfg.CPU > 32 || (cfg.CPU > 1 && cfg.CPU%2 != 0) {
+		return fmt.Errorf("invalid vCPU count %d: Firecracker requires 1 or an even number up to 32", cfg.CPU)
 	}
 	if cfg.Memory <= 0 {
 		return fmt.Errorf("invalid memory size %d MiB: must be positive", cfg.Memory)
@@ -66,6 +66,21 @@ func validateVMConfig(cfg MachineConfig) error {
 }
 
 func resolveFirecrackerBin() (string, error) {
+	candidates := []string{
+		os.Getenv("FIRECRACKER_BIN"),
+		"./bin/firecracker",
+	}
+	for _, c := range candidates {
+		if c == "" {
+			continue
+		}
+		if fi, err := os.Stat(c); err == nil && !fi.IsDir() {
+			if abs, absErr := filepath.Abs(c); absErr == nil {
+				return abs, nil
+			}
+			return c, nil
+		}
+	}
 	if p, err := exec.LookPath("firecracker"); err == nil {
 		return p, nil
 	}
@@ -73,7 +88,7 @@ func resolveFirecrackerBin() (string, error) {
 	if _, err := os.Stat(fallback); err == nil {
 		return fallback, nil
 	}
-	return "", errors.New("firecracker binary not found in PATH or /usr/bin/firecracker")
+	return "", errors.New("firecracker binary not found (run ./scripts/setup_firecracker.sh or set FIRECRACKER_BIN)")
 }
 
 func removeStaleSocket(socketPath string) error {
@@ -150,6 +165,7 @@ func New(vmConfig MachineConfig, net network.Network, isReadOnly bool) (VM, erro
 		VMID:            vmConfig.VMName,
 		SocketPath:      vmConfig.SocketPath,
 		KernelImagePath: kernelPath,
+		ForwardSignals:  []os.Signal{}, // daemon manages host signals centrally
 		Drives: []models.Drive{
 			{
 				DriveID:      firecracker.String("1"),
@@ -179,6 +195,7 @@ func New(vmConfig MachineConfig, net network.Network, isReadOnly bool) (VM, erro
 		WithStdout(logFile).
 		WithStderr(logFile).
 		WithSocketPath(vmConfig.SocketPath).
+		AddArgs("--id", vmConfig.VMName, "--no-seccomp").
 		Build(ctx)
 
 	machine, err := firecracker.NewMachine(ctx, cfg, firecracker.WithProcessRunner(cmd))
@@ -209,6 +226,17 @@ func (vm *VM) Start() error {
 	return nil
 }
 
+func (vm *VM) PID() int {
+	if vm.Machine == nil {
+		return 0
+	}
+	pid, err := vm.Machine.PID()
+	if err != nil {
+		return 0
+	}
+	return pid
+}
+
 func (vm *VM) Stop() error {
 	var errs []error
 
@@ -217,6 +245,14 @@ func (vm *VM) Stop() error {
 			vm.Logger.Error("Could not stop VM", "err", err)
 			errs = append(errs, err)
 		}
+		waitCtx, waitCancel := context.WithTimeout(context.Background(), 750*time.Millisecond)
+		if waitErr := vm.Machine.Wait(waitCtx); errors.Is(waitErr, context.DeadlineExceeded) && vm.Cancel != nil {
+			vm.Cancel()
+			killCtx, killCancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
+			_ = vm.Machine.Wait(killCtx)
+			killCancel()
+		}
+		waitCancel()
 	}
 
 	if vm.Cancel != nil {
@@ -240,6 +276,8 @@ func (vm *VM) Stop() error {
 		return errors.Join(errs...)
 	}
 
-	vm.Logger.Info("Machine has been stopped")
+	if vm.Logger != nil {
+		vm.Logger.Info("Machine has been stopped")
+	}
 	return nil
 }

@@ -40,6 +40,20 @@ func TestIPPoolInvalidSubnet(t *testing.T) {
 	}
 }
 
+func TestIPPoolGatewayWithCIDRSuffix(t *testing.T) {
+	pool := &IPPool{
+		Subnet:  "172.16.0.1/16",
+		Gateway: "172.16.0.1/16",
+	}
+	ip, err := pool.Allocate()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if ip != "172.16.0.2" {
+		t.Fatalf("expected 172.16.0.2 (skipping 172.16.0.1 gateway), got %s", ip)
+	}
+}
+
 func TestIPPoolConcurrentAllocate(t *testing.T) {
 	pool := &IPPool{
 		Subnet:  "192.168.10.0/26", // 62 usable IPs minus 1 gateway = 61

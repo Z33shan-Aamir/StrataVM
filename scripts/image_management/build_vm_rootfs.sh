@@ -68,8 +68,10 @@ docker export "$CONTAINER_ID" | tar -x -C "$MOUNT_DIR"
 docker rm "$CONTAINER_ID" > /dev/null
 CONTAINER_ID=""
 
-echo ">> Step 4: Injecting custom /sbin/init bootstrap shell script..."
-mkdir -p "$MOUNT_DIR/sbin" "$MOUNT_DIR/proc" "$MOUNT_DIR/sys"
+echo ">> Step 4: Injecting DNS config and custom /sbin/init bootstrap shell script..."
+mkdir -p "$MOUNT_DIR/sbin" "$MOUNT_DIR/etc" "$MOUNT_DIR/proc" "$MOUNT_DIR/sys"
+rm -f "$MOUNT_DIR/etc/resolv.conf"
+printf "nameserver 8.8.8.8\nnameserver 1.1.1.1\n" > "$MOUNT_DIR/etc/resolv.conf"
 rm -f "$MOUNT_DIR/sbin/init"
 cat << EOF > "$MOUNT_DIR/sbin/init"
 #!/bin/sh

@@ -18,6 +18,8 @@ func TestValidateVMConfigAndPathTraversal(t *testing.T) {
 		{VMName: "valid", SocketPath: "", RootFSPath: "/tmp/r.ext4", CPU: 1, Memory: 128},
 		{VMName: "valid", SocketPath: "/tmp/a.sock", RootFSPath: "", CPU: 1, Memory: 128},
 		{VMName: "valid", SocketPath: "/tmp/a.sock", RootFSPath: "/tmp/r.ext4", CPU: 0, Memory: 128},
+		{VMName: "valid", SocketPath: "/tmp/a.sock", RootFSPath: "/tmp/r.ext4", CPU: 3, Memory: 128},
+		{VMName: "valid", SocketPath: "/tmp/a.sock", RootFSPath: "/tmp/r.ext4", CPU: 64, Memory: 128},
 		{VMName: "valid", SocketPath: "/tmp/a.sock", RootFSPath: "/tmp/r.ext4", CPU: 1, Memory: 0},
 	}
 

@@ -27,6 +27,13 @@ func (p *IPPool) Allocate() (string, error) {
 		p.Used = make(map[string]bool)
 	}
 
+	gateway := p.Gateway
+	if gwIP, _, gwErr := net.ParseCIDR(gateway); gwErr == nil {
+		gateway = gwIP.String()
+	} else if parsed := net.ParseIP(gateway); parsed != nil {
+		gateway = parsed.String()
+	}
+
 	baseIP := network.IP
 	if v4 := baseIP.To4(); v4 != nil {
 		baseIP = v4
@@ -39,7 +46,7 @@ func (p *IPPool) Allocate() (string, error) {
 			continue
 		}
 		s := ip.String()
-		if s == p.Gateway {
+		if s == gateway {
 			continue
 		}
 		if !p.Used[s] {
@@ -48,6 +55,15 @@ func (p *IPPool) Allocate() (string, error) {
 		}
 	}
 	return "", errors.New("pool exhausted")
+}
+
+func (p *IPPool) MarkUsed(ip string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.Used == nil {
+		p.Used = make(map[string]bool)
+	}
+	p.Used[ip] = true
 }
 
 func (p *IPPool) Release(ip string) {

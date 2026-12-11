@@ -25,13 +25,17 @@ type Tracker struct {
 }
 
 type VMDetails struct {
-	VMID   string `json:"id"`
-	Name   string `json:"name"`
-	Status string `json:"status"`
+	VMID     string `json:"id"`
+	Name     string `json:"name"`
+	TenantID string `json:"tenant_id,omitempty"`
+	Status   string `json:"status"`
 
 	CreatedAt time.Time `json:"created_at"`
 	StartedAt time.Time `json:"started_at,omitzero"`
 	StoppedAt time.Time `json:"stopped_at,omitzero"`
+	ExpiresAt time.Time `json:"expires_at,omitzero"`
+
+	BootTimeMs int64 `json:"boot_time_ms,omitempty"`
 
 	// Compute
 	VCPUCount int   `json:"vcpu_count"`
@@ -41,10 +45,11 @@ type VMDetails struct {
 	RootFS string `json:"rootfs"`
 
 	// Networking
-	MACAddress string `json:"mac_address"`
-	IPAddress  string `json:"ip_address,omitempty"`
-	TapDevice  string `json:"tap_device"`
-	Bridge     string `json:"bridge"`
+	MACAddress    string `json:"mac_address"`
+	IPAddress     string `json:"ip_address,omitempty"`
+	TapDevice     string `json:"tap_device"`
+	Bridge        string `json:"bridge"`
+	AllowInternet bool   `json:"allow_internet"`
 
 	// Firecracker
 	SocketPath string `json:"socket_path"`
