@@ -1,0 +1,7 @@
+Command exited with code 0.
+
+Command output:
+Filesystem     Type   Size  Used Avail Use% Mounted on
+/dev/nvme0n1p6 btrfs   94G   74G   19G  80% /
+tmpfs          tmpfs  7.7G  122M  7.6G   2% /tmp
+/dev/nvme0n1p6 btrfs   94G   74G   19G  80% /home

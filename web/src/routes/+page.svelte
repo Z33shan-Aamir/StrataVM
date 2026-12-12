@@ -13,6 +13,7 @@
 		type SandboxInfo,
 		type ServiceInfo
 	} from '$lib/strata';
+	import { renderMarkdown } from '$lib/markdown';
 
 	interface AgentStep {
 		index: number;
@@ -80,6 +81,7 @@
 	let bootingVm = $state(false);
 
 	let selectedSandbox = $derived(sandboxes.find((s) => s.id === selectedId) || null);
+	let agentAnswerHtml = $derived(renderMarkdown(agentAnswer));
 
 	let avgBootMs = $derived.by(() => {
 		if (sandboxes.length === 0) return null;
@@ -1883,8 +1885,9 @@
 											</span>
 										{/if}
 									</div>
-									<div class="whitespace-pre-wrap font-body text-body-md text-dark-on-surface">
-										{agentAnswer}
+									<!-- Safe: renderMarkdown HTML-escapes all text before emitting tags -->
+									<div class="md-content font-body text-body-md text-dark-on-surface">
+										{@html agentAnswerHtml}
 									</div>
 								</div>
 							{/if}

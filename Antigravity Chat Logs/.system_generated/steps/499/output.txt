@@ -1,0 +1,9 @@
+Command exited with code 0.
+
+Command output:
+npm notice run stratavm-studio@0.1.0 check
+npm notice run svelte-kit sync && svelte-check --tsconfig ./tsconfig.json
+Loading svelte-check in workspace: /home/zeeshan/Projects/StrataVM/web
+Getting Svelte diagnostics...
+
+svelte-check found 0 errors and 0 warnings

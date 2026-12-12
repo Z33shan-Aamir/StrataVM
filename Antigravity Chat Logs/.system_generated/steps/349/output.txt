@@ -1,0 +1,53 @@
+Command exited with code 0.
+
+Command output:
+?   	github.com/Z33shan-Aamir/StrataVM	[no test files]
+=== RUN   TestFiberServerLifecycleAndImmutableParams
+--- PASS: TestFiberServerLifecycleAndImmutableParams (0.02s)
+PASS
+ok  	github.com/Z33shan-Aamir/StrataVM/api	1.060s
+?   	github.com/Z33shan-Aamir/StrataVM/cli	[no test files]
+=== RUN   TestGuestAgentHealthAndExec
+--- PASS: TestGuestAgentHealthAndExec (0.27s)
+=== RUN   TestGuestAgentFilesAndTraversalProtection
+--- PASS: TestGuestAgentFilesAndTraversalProtection (0.01s)
+=== RUN   TestGuestAgentBackgroundServiceLifecycle
+--- PASS: TestGuestAgentBackgroundServiceLifecycle (0.16s)
+PASS
+ok  	github.com/Z33shan-Aamir/StrataVM/cmd/guest-agent	(cached)
+=== RUN   TestIPPoolAllocateSkipsNetworkGatewayBroadcast
+--- PASS: TestIPPoolAllocateSkipsNetworkGatewayBroadcast (0.00s)
+=== RUN   TestIPPoolInvalidSubnet
+--- PASS: TestIPPoolInvalidSubnet (0.00s)
+=== RUN   TestIPPoolGatewayWithCIDRSuffix
+--- PASS: TestIPPoolGatewayWithCIDRSuffix (0.00s)
+=== RUN   TestIPPoolConcurrentAllocate
+--- PASS: TestIPPoolConcurrentAllocate (0.00s)
+PASS
+ok  	github.com/Z33shan-Aamir/StrataVM/helpers	(cached)
+=== RUN   TestValidateIfNameAndNewValidation
+--- PASS: TestValidateIfNameAndNewValidation (0.00s)
+PASS
+ok  	github.com/Z33shan-Aamir/StrataVM/network	(cached)
+=== RUN   TestGenerateShortHexAndTapLength
+--- PASS: TestGenerateShortHexAndTapLength (0.00s)
+=== RUN   TestMacFromIPDeterministic
+--- PASS: TestMacFromIPDeterministic (0.00s)
+=== RUN   TestCloneRootFS
+--- PASS: TestCloneRootFS (0.01s)
+PASS
+ok  	github.com/Z33shan-Aamir/StrataVM/sandbox	(cached)
+=== RUN   TestValidateVMConfigAndPathTraversal
+--- PASS: TestValidateVMConfigAndPathTraversal (0.00s)
+=== RUN   TestRemoveStaleSocketRefusesRegularFile
+--- PASS: TestRemoveStaleSocketRefusesRegularFile (0.00s)
+PASS
+ok  	github.com/Z33shan-Aamir/StrataVM/vm	(cached)
+=== RUN   TestNewMissingEnvVar
+--- PASS: TestNewMissingEnvVar (0.00s)
+=== RUN   TestCheckDBForIDAndCRUD
+--- PASS: TestCheckDBForIDAndCRUD (0.00s)
+=== RUN   TestTrackerConcurrentCheckDBForID
+--- PASS: TestTrackerConcurrentCheckDBForID (0.00s)
+PASS
+ok  	github.com/Z33shan-Aamir/StrataVM/vmtracking	(cached)

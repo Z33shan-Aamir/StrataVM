@@ -1,0 +1,4 @@
+Command exited with code 1.
+
+Command output:
+go: github.com/gofiber/contrib/websocket@v1.3.2 requires github.com/valyala/fasthttp@v1.52.0: Get "https://proxy.golang.org/github.com/valyala/fasthttp/@v/v1.52.0.mod": dial tcp: lookup proxy.golang.org on 127.0.0.53:53: read udp 127.0.0.1:32871->127.0.0.53:53: read: connection refused

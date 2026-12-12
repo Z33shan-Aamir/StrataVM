@@ -1,0 +1,4 @@
+Duration: 10m17s
+A1: The first option seems good but we will not be doing a bare bones html/js server because we need to use google sdk thingie like firebase and stuff which might not be possible and can add complexity in terms of adding more code like stoping duplicate tenants, nano id because some of these names of tenant or bridges cannot be 14 or 12 character long or smth I don't remeber (can you confirm that) unless we don't add user security which is actually fine in my opinion because this is an mvp. But just to be safe we will use sveltekit in case we do end up using firebase. 
+A2: Depends because today is 10 december 2200hrs need to make it till 12 December at 0900hrs which funn enough we will get assignments on the spot as well which will be added to this.
+A3: (Recommended) Air-gapped by default (no internet/host access from inside the microVM — great security story against data exfiltration, only guest-agent port reachable from host)

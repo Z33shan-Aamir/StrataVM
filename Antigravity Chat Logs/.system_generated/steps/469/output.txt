@@ -1,0 +1,1 @@
+Made 1 replacement in /home/zeeshan/Projects/StrataVM/web/src/routes/+page.svelte starting at line 1415 (+1/-1 lines).

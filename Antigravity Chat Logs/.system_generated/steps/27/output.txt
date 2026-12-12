@@ -1,0 +1,4 @@
+Command exited with code 0.
+
+Command output:
+go version go1.27.3-X:nodwarf5 linux/amd64

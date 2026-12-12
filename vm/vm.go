@@ -156,6 +156,16 @@ func New(vmConfig MachineConfig, net network.Network, isReadOnly bool) (VM, erro
 		"panic=1",
 		"pci=off",
 		"nomodules",
+		// Firecracker emulates only a minimal i8042 (no real PS/2 devices). Without
+		// these flags the guest kernel probes the AUX/KBD ports and burns ~750 ms in
+		// timeouts (see Firecracker docs: "Boot time" / recommended kernel args).
+		"i8042.noaux",
+		"i8042.nomux",
+		"i8042.nopnp",
+		"i8042.dumbkbd",
+		// Each serial byte is a VM exit; silence verbose kernel printk during boot.
+		"quiet",
+		"loglevel=3",
 		rootMode,
 		fmt.Sprintf("ip=%s::%s:%s::eth0:off", vmConfig.TapIP, vmConfig.GatewayIP, vmConfig.SubnetMask),
 	}, " ")

@@ -1,0 +1,8 @@
+Command exited with code 0.
+
+Command output:
+/home/zeeshan/go/pkg/mod/github.com/gofiber/contrib
+/home/zeeshan/go/pkg/mod/github.com/gofiber/fiber
+/home/zeeshan/go/pkg/mod/github.com/gofiber/fiber@v1.14.6
+/home/zeeshan/go/pkg/mod/github.com/gofiber/schema@v1.8.3
+/home/zeeshan/go/pkg/mod/github.com/gofiber/utils

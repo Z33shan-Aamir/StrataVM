@@ -1,0 +1,9 @@
+Command was terminated by signal or canceled.
+
+There were sandbox errors that may or may not be related to the failure. If you think the failure is because of running in the sandbox, you can run the command again with `BypassSandbox` set to true to request explicit user permission.
+
+Command output:
+npm notice run stratavm-studio@0.1.0 preview
+npm notice run vite preview --port 4173 --host 127.0.0.1
+  ➜  Local:   http://127.0.0.1:4173/
+  ➜  press h + enter to show help

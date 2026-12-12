@@ -1,0 +1,5 @@
+Command was terminated by signal or canceled.
+
+There were sandbox errors that may or may not be related to the failure. If you think the failure is because of running in the sandbox, you can run the command again with `BypassSandbox` set to true to request explicit user permission.
+
+No output from the command.

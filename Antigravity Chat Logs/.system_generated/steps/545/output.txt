@@ -1,0 +1,19 @@
+Command exited with code 0.
+
+Command output:
+/home/zeeshan/Projects/StrataVM/scripts:
+total 4
+drwxr-xr-x 1 zeeshan zeeshan   92 Dec 11 11:44 .
+drwxr-xr-x 1 zeeshan zeeshan  258 Dec 12 12:20 ..
+drwxr-xr-x 1 zeeshan zeeshan  130 Dec 12 12:18 image_management
+drwxr-xr-x 1 zeeshan zeeshan    0 Aug  8 23:36 networking
+-rwxr-xr-x 1 zeeshan zeeshan 1165 Dec 11 11:44 setup_firecracker.sh
+
+/home/zeeshan/Projects/StrataVM/scripts/image_management:
+total 512016
+drwxr-xr-x 1 zeeshan zeeshan       130 Dec 12 12:18 .
+drwxr-xr-x 1 zeeshan zeeshan        92 Dec 11 11:44 ..
+-rwxr-xr-x 1 zeeshan zeeshan      5105 Dec 12 12:18 build_ai_rootfs.sh
+-rwxr-xr-x 1 zeeshan zeeshan      3524 Dec 11 11:44 build_vm_rootfs.sh
+-rw-r--r-- 1 zeeshan zeeshan       574 Dec 12 12:18 Dockerfile.sandbox
+-rwxr-xr-x 1 zeeshan zeeshan 524288000 Aug  8 11:12 rootfs.ext4

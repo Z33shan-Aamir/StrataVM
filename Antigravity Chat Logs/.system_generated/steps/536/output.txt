@@ -1,0 +1,30 @@
+Command exited with code 0.
+
+Command output:
+total 18628
+drwxr-xr-x 1 zeeshan zeeshan      258 Dec 12 12:20 .
+dr-xr-xr-x 3 zeeshan zeeshan       60 Dec 12 13:38 ..
+-rwxr-xr-x 1 zeeshan zeeshan     1077 Aug  6 20:47 .air.toml
+drwxr-xr-x 1 zeeshan zeeshan       46 Dec 11 11:50 api
+drwxr-xr-x 1 zeeshan zeeshan       12 Aug  6 21:00 assets
+drwxrwxrwx 1 zeeshan zeeshan       44 Dec 12 12:20 bin
+drwxr-xr-x 1 zeeshan zeeshan       56 Dec 11 11:51 cli
+drwxr-xr-x 1 zeeshan zeeshan       22 Dec 11 11:44 cmd
+drwxr-xr-x 1 zeeshan zeeshan      106 Dec 12 13:23 data
+drwxr-xr-x 1 zeeshan zeeshan       72 Dec 12 10:57 dummy
+-rwxr-xr-x 1 zeeshan zeeshan      188 Dec 11 11:55 .env
+drwxr-xr-x 1 zeeshan zeeshan      218 Dec 12 13:10 .git
+-rwxr-xr-x 1 zeeshan zeeshan      112 Dec 11 11:55 .gitignore
+-rwxr-xr-x 1 zeeshan zeeshan     3511 Dec 12 10:28 go.mod
+-rwxr-xr-x 1 zeeshan zeeshan   116712 Dec 12 10:28 go.sum
+drwxr-xr-x 1 zeeshan zeeshan       58 Dec 10 22:36 helpers
+drwxr-xr-x 1 nobody  nobody       920 Dec 12 13:23 logs
+-rwxr-xr-x 1 zeeshan zeeshan      305 Dec 10 22:36 main.go
+drwxr-xr-x 1 zeeshan zeeshan       50 Dec 10 22:36 network
+drwxr-xr-x 1 zeeshan zeeshan       50 Dec 11 11:49 sandbox
+drwxr-xr-x 1 zeeshan zeeshan       92 Dec 11 11:44 scripts
+-rwxrwxrwx 1 zeeshan zeeshan 18935536 Dec 12 12:20 strata
+drwxr-xr-x 1 zeeshan zeeshan        8 Aug 22 12:38 tmp
+drwxr-xr-x 1 zeeshan zeeshan       30 Dec 10 22:36 vm
+drwxr-xr-x 1 zeeshan zeeshan       62 Dec 10 22:36 vmtracking
+drwxr-xr-x 1 zeeshan zeeshan      228 Dec 11 20:05 web

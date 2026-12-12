@@ -1,0 +1,23 @@
+Command exited with code 0.
+
+Command output:
+Linux version 4.14.174 (@57edebb99db7) (gcc version 7.5.0 (Ubuntu 7.5.0-3ubuntu1~18.04)) #2 SMP Wed Jul 14 11:47:24 UTC 2021
+ip_auto_config_setup
+ip_auto_config
+IP-Config: Downing %s
+IP-Config: Entered.
+6IP-Config: Complete:
+IP-Config: Parameter #%d: `%s'
+3IP-Config: Gateway not on directly connected network
+3IP-Config: Cannot add default route (%d)
+3IP-Config: Failed to open %s
+IP-Config: %s UP (able=%d, xid=%08x)
+3IP-Config: Device `%s' not found
+3IP-Config: No network devices available
+3IP-Config: Incomplete network configuration information
+6IP-Config: Got %s answer from %pI4, my address is %pI4
+3IP-Config: Reopening network devices...
+3IP-Config: Auto-configuration of network failed
+3IP-Config: Unable to guess netmask for address %pI4
+5IP-Config: Guessing netmask %pI4
+3IP-Config: Unable to set interface address (%d)

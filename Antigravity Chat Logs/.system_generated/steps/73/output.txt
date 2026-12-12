@@ -1,0 +1,13 @@
+Command exited with code 0.
+
+Command output:
+/home/zeeshan/Projects/FirecrakerPaaS2/data/firecracker.db
+assets/kernel/:
+total 41M
+-rwxr-xr-x 1 zeeshan zeeshan 21M Aug  5 11:06 hello-vmlinux.bin
+-rwxr-xr-x 1 zeeshan zeeshan 21M Jul 22 11:07 vmlinux
+
+scripts/image_management/:
+total 501M
+-rwxr-xr-x 1 zeeshan zeeshan 3.3K Dec 10 22:36 build_vm_rootfs.sh
+-rwxr-xr-x 1 zeeshan zeeshan 500M Aug  8 11:12 rootfs.ext4

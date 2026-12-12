@@ -1,0 +1,16 @@
+Duration: 55s
+Command exited with code 0.
+
+Command output:
+go: downloading github.com/valyala/fasthttp v1.52.0
+go: downloading github.com/klauspost/compress v1.17.7
+go: module github.com/gofiber/fiber/v2 is deprecated: Fiber v2 has been superseded by Fiber v3; use github.com/gofiber/fiber/v3 instead.
+go: upgraded github.com/andybalholm/brotli v1.0.5 => v1.1.0
+go: added github.com/fasthttp/websocket v1.5.8
+go: added github.com/gofiber/contrib/websocket v1.3.2
+go: upgraded github.com/google/uuid v1.5.0 => v1.6.0
+go: upgraded github.com/klauspost/compress v1.17.0 => v1.17.7
+go: added github.com/savsgio/gotils v0.0.0-20240303185622-093b76447511
+go: upgraded github.com/valyala/fasthttp v1.51.0 => v1.52.0
+go: upgraded golang.org/x/net v0.17.0 => v0.23.0
+go: upgraded golang.org/x/text v0.13.0 => v0.14.0

@@ -1,0 +1,114 @@
+Command exited with code 1.
+
+There were sandbox errors that may or may not be related to the failure. If you think the failure is because of running in the sandbox, you can run the command again with `BypassSandbox` set to true to request explicit user permission.
+
+Command output:
+go: downloading golang.org/x/exp v0.0.0-20231006140011-7918f672742d
+go: downloading github.com/inconshreveable/mousetrap v1.1.0
+go: downloading github.com/go-ping/ping v0.0.0-20211130115550-779d1e919534
+go: downloading golang.org/x/crypto v0.14.0
+go: downloading github.com/google/go-cmp v0.7.0
+go: downloading github.com/onsi/ginkgo v1.16.4
+go: downloading github.com/onsi/gomega v1.15.0
+go: downloading github.com/tidwall/pretty v1.0.0
+go: downloading gopkg.in/check.v1 v1.0.0-20200227125254-8fa46927fb4f
+go: downloading golang.org/x/net v0.17.0
+go: downloading golang.org/x/text v0.13.0
+go: github.com/Z33shan-Aamir/StrataVM imports
+	github.com/charmbracelet/log imports
+	golang.org/x/exp/slog: open /home/zeeshan/go/pkg/mod/cache/download/golang.org/x/exp/@v/v0.0.0-20231006140011-7918f672742d.lock: read-only file system
+go: github.com/Z33shan-Aamir/StrataVM/cli imports
+	github.com/spf13/cobra imports
+	github.com/inconshreveable/mousetrap: open /home/zeeshan/go/pkg/mod/cache/download/github.com/inconshreveable/mousetrap/@v/v1.1.0.lock: read-only file system
+go: github.com/Z33shan-Aamir/StrataVM/vm imports
+	github.com/firecracker-microvm/firecracker-go-sdk tested by
+	github.com/firecracker-microvm/firecracker-go-sdk.test imports
+	github.com/go-ping/ping: open /home/zeeshan/go/pkg/mod/cache/download/github.com/go-ping/ping/@v/v0.0.0-20211130115550-779d1e919534.lock: read-only file system
+go: github.com/Z33shan-Aamir/StrataVM/vm imports
+	github.com/firecracker-microvm/firecracker-go-sdk tested by
+	github.com/firecracker-microvm/firecracker-go-sdk.test imports
+	golang.org/x/crypto/ssh: open /home/zeeshan/go/pkg/mod/cache/download/golang.org/x/crypto/@v/v0.14.0.lock: read-only file system
+go: github.com/Z33shan-Aamir/StrataVM imports
+	github.com/charmbracelet/log imports
+	github.com/go-logfmt/logfmt tested by
+	github.com/go-logfmt/logfmt.test imports
+	github.com/google/go-cmp/cmp: open /home/zeeshan/go/pkg/mod/cache/download/github.com/google/go-cmp/@v/v0.7.0.lock: read-only file system
+go: github.com/Z33shan-Aamir/StrataVM imports
+	github.com/charmbracelet/log imports
+	github.com/go-logfmt/logfmt tested by
+	github.com/go-logfmt/logfmt.test imports
+	github.com/google/go-cmp/cmp/cmpopts: open /home/zeeshan/go/pkg/mod/cache/download/github.com/google/go-cmp/@v/v0.7.0.lock: read-only file system
+go: github.com/Z33shan-Aamir/StrataVM/vm imports
+	github.com/firecracker-microvm/firecracker-go-sdk imports
+	github.com/containernetworking/cni/libcni tested by
+	github.com/containernetworking/cni/libcni.test imports
+	github.com/onsi/ginkgo: open /home/zeeshan/go/pkg/mod/cache/download/github.com/onsi/ginkgo/@v/v1.16.4.lock: read-only file system
+go: github.com/Z33shan-Aamir/StrataVM/vm imports
+	github.com/firecracker-microvm/firecracker-go-sdk imports
+	github.com/containernetworking/cni/libcni tested by
+	github.com/containernetworking/cni/libcni.test imports
+	github.com/onsi/gomega: open /home/zeeshan/go/pkg/mod/cache/download/github.com/onsi/gomega/@v/v1.15.0.lock: read-only file system
+go: github.com/Z33shan-Aamir/StrataVM/vm imports
+	github.com/firecracker-microvm/firecracker-go-sdk imports
+	github.com/containernetworking/cni/libcni tested by
+	github.com/containernetworking/cni/libcni.test imports
+	github.com/onsi/gomega/gexec: open /home/zeeshan/go/pkg/mod/cache/download/github.com/onsi/gomega/@v/v1.15.0.lock: read-only file system
+go: github.com/Z33shan-Aamir/StrataVM/vm imports
+	github.com/firecracker-microvm/firecracker-go-sdk imports
+	github.com/containernetworking/cni/pkg/types tested by
+	github.com/containernetworking/cni/pkg/types.test imports
+	github.com/onsi/ginkgo/extensions/table: open /home/zeeshan/go/pkg/mod/cache/download/github.com/onsi/ginkgo/@v/v1.16.4.lock: read-only file system
+go: github.com/Z33shan-Aamir/StrataVM/vm imports
+	github.com/firecracker-microvm/firecracker-go-sdk imports
+	github.com/containernetworking/plugins/pkg/ns tested by
+	github.com/containernetworking/plugins/pkg/ns.test imports
+	github.com/onsi/ginkgo/config: open /home/zeeshan/go/pkg/mod/cache/download/github.com/onsi/ginkgo/@v/v1.16.4.lock: read-only file system
+go: github.com/Z33shan-Aamir/StrataVM/vm imports
+	github.com/firecracker-microvm/firecracker-go-sdk imports
+	github.com/go-openapi/strfmt imports
+	go.mongodb.org/mongo-driver/bson tested by
+	go.mongodb.org/mongo-driver/bson.test imports
+	github.com/tidwall/pretty: open /home/zeeshan/go/pkg/mod/cache/download/github.com/tidwall/pretty/@v/v1.0.0.lock: read-only file system
+go: github.com/Z33shan-Aamir/StrataVM/vm imports
+	github.com/firecracker-microvm/firecracker-go-sdk/client/models imports
+	github.com/go-openapi/swag imports
+	gopkg.in/yaml.v2 tested by
+	gopkg.in/yaml.v2.test imports
+	gopkg.in/check.v1: open /home/zeeshan/go/pkg/mod/cache/download/gopkg.in/check.v1/@v/v1.0.0-20200227125254-8fa46927fb4f.lock: read-only file system
+go: github.com/Z33shan-Aamir/StrataVM/vm imports
+	github.com/firecracker-microvm/firecracker-go-sdk/client/models imports
+	github.com/go-openapi/validate imports
+	github.com/go-openapi/spec imports
+	github.com/go-openapi/jsonreference imports
+	github.com/PuerkitoBio/purell imports
+	golang.org/x/net/idna: open /home/zeeshan/go/pkg/mod/cache/download/golang.org/x/net/@v/v0.17.0.lock: read-only file system
+go: github.com/Z33shan-Aamir/StrataVM/vm imports
+	github.com/firecracker-microvm/firecracker-go-sdk/client/models imports
+	github.com/go-openapi/validate imports
+	github.com/go-openapi/spec imports
+	github.com/go-openapi/jsonreference imports
+	github.com/PuerkitoBio/purell imports
+	golang.org/x/text/unicode/norm: open /home/zeeshan/go/pkg/mod/cache/download/golang.org/x/text/@v/v0.13.0.lock: read-only file system
+go: github.com/Z33shan-Aamir/StrataVM/vm imports
+	github.com/firecracker-microvm/firecracker-go-sdk/client/models imports
+	github.com/go-openapi/validate imports
+	github.com/go-openapi/spec imports
+	github.com/go-openapi/jsonreference imports
+	github.com/PuerkitoBio/purell imports
+	golang.org/x/text/width: open /home/zeeshan/go/pkg/mod/cache/download/golang.org/x/text/@v/v0.13.0.lock: read-only file system
+go: github.com/Z33shan-Aamir/StrataVM imports
+	github.com/charmbracelet/log imports
+	github.com/charmbracelet/lipgloss imports
+	github.com/charmbracelet/x/cellbuf imports
+	github.com/charmbracelet/colorprofile imports
+	github.com/xo/terminfo tested by
+	github.com/xo/terminfo.test imports
+	golang.org/x/exp/maps: open /home/zeeshan/go/pkg/mod/cache/download/golang.org/x/exp/@v/v0.0.0-20231006140011-7918f672742d.lock: read-only file system
+go: github.com/Z33shan-Aamir/StrataVM imports
+	github.com/charmbracelet/log imports
+	github.com/charmbracelet/lipgloss imports
+	github.com/charmbracelet/x/cellbuf imports
+	github.com/charmbracelet/colorprofile imports
+	github.com/xo/terminfo tested by
+	github.com/xo/terminfo.test imports
+	golang.org/x/exp/slices: open /home/zeeshan/go/pkg/mod/cache/download/golang.org/x/exp/@v/v0.0.0-20231006140011-7918f672742d.lock: read-only file system

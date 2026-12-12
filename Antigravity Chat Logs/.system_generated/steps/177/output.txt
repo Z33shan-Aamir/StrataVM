@@ -1,0 +1,9 @@
+Command exited with code 1.
+
+Command output:
+../../go/pkg/mod/github.com/!puerkito!bio/purell@v1.1.1/purell.go:17:2: missing go.sum entry for module providing package golang.org/x/net/idna (imported by github.com/PuerkitoBio/purell); to add:
+	go get github.com/PuerkitoBio/purell@v1.1.1
+../../go/pkg/mod/github.com/!puerkito!bio/purell@v1.1.1/purell.go:18:2: missing go.sum entry for module providing package golang.org/x/text/unicode/norm (imported by github.com/PuerkitoBio/purell); to add:
+	go get github.com/PuerkitoBio/purell@v1.1.1
+../../go/pkg/mod/github.com/!puerkito!bio/purell@v1.1.1/purell.go:19:2: missing go.sum entry for module providing package golang.org/x/text/width (imported by github.com/PuerkitoBio/purell); to add:
+	go get github.com/PuerkitoBio/purell@v1.1.1

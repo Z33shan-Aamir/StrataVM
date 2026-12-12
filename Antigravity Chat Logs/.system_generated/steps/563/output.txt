@@ -1,0 +1,1 @@
+Applied 3 edits (3 replacements) in /home/zeeshan/Projects/StrataVM/web/src/routes/+page.svelte (+5/-2 lines).

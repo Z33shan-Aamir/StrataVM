@@ -1,0 +1,10 @@
+Command exited with code 0.
+
+Command output:
+/home/zeeshan/go/pkg/mod/github.com/andybalholm/brotli@v1.1.0
+/home/zeeshan/go/pkg/mod/github.com/andybalholm/brotli@v1.2.0
+/home/zeeshan/go/pkg/mod/github.com/andybalholm/brotli@v1.2.2
+/home/zeeshan/go/pkg/mod/github.com/klauspost/compress@v1.17.9
+/home/zeeshan/go/pkg/mod/github.com/klauspost/compress@v1.19.2
+/home/zeeshan/go/pkg/mod/github.com/valyala/fasthttp@v1.55.0
+/home/zeeshan/go/pkg/mod/github.com/valyala/fasthttp@v1.73.0

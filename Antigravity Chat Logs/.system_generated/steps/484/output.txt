@@ -1,0 +1,10 @@
+Command exited with code 0.
+
+Command output:
+total 84
+drwxr-xr-x 1 zeeshan zeeshan    72 Dec 12 10:57 .
+drwxr-xr-x 1 zeeshan zeeshan   258 Dec 12 12:20 ..
+-rwxr-xr-x 1 zeeshan zeeshan   456 Sep  2 23:35 braindump.md
+-rwxr-xr-x 1 zeeshan zeeshan 76781 Aug 13 11:35 image.png
+-rw-r--r-- 1 zeeshan zeeshan    48 Dec 12 10:57 notes.md
+-rwxr-xr-x 1 zeeshan zeeshan     0 Aug  7 14:11 plan.md

@@ -1,0 +1,42 @@
+Command exited with code 0.
+
+Command output:
+package netlink // import "github.com/vishvananda/netlink"
+
+func LinkSetIsolated(link Link, mode bool) error
+package firecracker // import "github.com/firecracker-microvm/firecracker-go-sdk"
+
+type Machine struct {
+	// Handlers holds the set of handlers that are run for validation and start
+	Handlers Handlers
+
+	Cfg Config
+
+	// Has unexported fields.
+}
+    Machine is the main object for manipulating Firecracker microVMs
+
+func NewMachine(ctx context.Context, cfg Config, opts ...Opt) (*Machine, error)
+func (m *Machine) CreateBalloon(ctx context.Context, amountMib int64, deflateOnOom bool, ...) error
+func (m *Machine) CreateSnapshot(ctx context.Context, memFilePath, snapshotPath string, ...) error
+func (m *Machine) DescribeInstanceInfo(ctx context.Context) (models.InstanceInfo, error)
+func (m *Machine) GetBalloonConfig(ctx context.Context) (models.Balloon, error)
+func (m *Machine) GetBalloonStats(ctx context.Context) (models.BalloonStats, error)
+func (m *Machine) GetFirecrackerVersion(ctx context.Context) (string, error)
+func (m *Machine) GetMetadata(ctx context.Context, v interface{}) error
+func (m *Machine) LogFile() string
+func (m *Machine) LogLevel() string
+func (m *Machine) Logger() *log.Entry
+func (m *Machine) PID() (int, error)
+func (m *Machine) PauseVM(ctx context.Context, opts ...PatchVMOpt) error
+func (m *Machine) ResumeVM(ctx context.Context, opts ...PatchVMOpt) error
+func (m *Machine) SetMetadata(ctx context.Context, metadata interface{}) error
+func (m *Machine) Shutdown(ctx context.Context) error
+func (m *Machine) Start(ctx context.Context) error
+func (m *Machine) StopVMM() error
+func (m *Machine) UpdateBalloon(ctx context.Context, amountMib int64, opts ...PatchBalloonOpt) error
+func (m *Machine) UpdateBalloonStats(ctx context.Context, statsPollingIntervals int64, ...) error
+func (m *Machine) UpdateGuestDrive(ctx context.Context, driveID, pathOnHost string, ...) error
+func (m *Machine) UpdateGuestNetworkInterfaceRateLimit(ctx context.Context, ifaceID string, rateLimiters RateLimiterSet, ...) error
+func (m *Machine) UpdateMetadata(ctx context.Context, metadata interface{}) error
+func (m *Machine) Wait(ctx context.Context) error

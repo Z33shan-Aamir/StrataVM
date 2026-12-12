@@ -1,0 +1,12 @@
+Command exited with code 0.
+
+Command output:
+which: no firecracker in (/home/zeeshan/.gemini/antigravity-cli/bin:/home/zeeshan/.local/share/mise/command-wrappers/bin:/home/zeeshan/.local/share/mise/installs/antigravity-cli/latest:/home/zeeshan/.local/share/mise/installs/codex/latest/bin:/home/zeeshan/.local/share/mise/installs/gh/latest/gh_2.105.0_linux_amd64/bin:/home/zeeshan/.local/share/mise/installs/node/latest/bin:/home/zeeshan/.local/share/mise/installs/opencode/latest/node_modules/.bin:/home/zeeshan/.local/share/mise/installs/uv/latest/.mise-bins:/home/zeeshan/.local/share/mise/shims:/home/zeeshan/.local/bin:/home/zeeshan/.local/share/mise/command-wrappers/bin:/usr/share/omarchy/bin:/home/zeeshan/.local/bin:/home/zeeshan/.local/bin:/home/zeeshan/.local/share/../bin:/usr/local/sbin:/usr/local/bin:/usr/bin:/home/zeeshan/.local/bin:/usr/bin/site_perl:/usr/bin/vendor_perl:/usr/bin/core_perl:/home/zeeshan/.cargo/bin:/home/zeeshan/go/bin)
+/usr/bin/docker
+/usr/bin/ip
+/usr/bin/iptables
+/usr/bin/nft
+/usr/bin/python3
+/home/zeeshan/.local/share/mise/installs/node/latest/bin/node
+crw-rw-rw- 1 root kvm 10, 232 Dec 11  2026 /dev/kvm
+7.2.15-1-omarchy
