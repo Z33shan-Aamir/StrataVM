@@ -1,3 +1,5 @@
+![Project Screenshot](assets/logo.png)
+
 # StrataVM — Hardware-Isolated Firecracker MicroVM AI Sandbox
 
 **StrataVM** is a hardware-isolated, polyglot code-execution engine and IDE Studio purpose-built for **AI coding agents**, untrusted code evaluation, and ephemeral web-service hosting.
@@ -27,14 +29,14 @@ Unlike container-based sandboxes (`Docker`, `chroot`, or user-space namespaces) 
 
 When an LLM or autonomous coding agent writes and runs arbitrary code—compiling C++, installing packages, spinning up HTTP servers, or probing the network—running that code on the host or inside a standard container exposes the shared host Linux kernel to container-escape vulnerabilities, fork bombs, lateral network scans, and destructive filesystem writes.
 
-| Capability | Standard Containers (`Docker`) | **StrataVM (`Firecracker + KVM`)** |
-| :--- | :--- | :--- |
-| **Kernel Isolation** | Shared host Linux kernel | **Dedicated guest Linux kernel per sandbox** |
-| **Cold Boot Time** | ~200–500 ms | **~150–300 ms** (`15 ms` health-poll interval) |
-| **Filesystem Cloning** | OverlayFS layers | **`<1 ms` `cp --reflink=auto` CoW ext4 clones** |
-| **Peer-to-Peer VM Traffic** | Allowed on default bridge | **Blocked at L2 (`netlink.LinkSetIsolated`) + L3 (`iptables`)** |
-| **Host Localhost / Port Protection** | Manual firewalling required | **Blocked via `STRATA_INPUT` `iptables` DROP rules** |
-| **Network Mode** | Static at container creation | **Live per-VM toggle between NAT Internet & Air-Gap** |
+| Capability                           | Standard Containers (`Docker`) | **StrataVM (`Firecracker + KVM`)**                              |
+| :----------------------------------- | :----------------------------- | :-------------------------------------------------------------- |
+| **Kernel Isolation**                 | Shared host Linux kernel       | **Dedicated guest Linux kernel per sandbox**                    |
+| **Cold Boot Time**                   | ~200–500 ms                    | **~150–300 ms** (`15 ms` health-poll interval)                  |
+| **Filesystem Cloning**               | OverlayFS layers               | **`<1 ms` `cp --reflink=auto` CoW ext4 clones**                 |
+| **Peer-to-Peer VM Traffic**          | Allowed on default bridge      | **Blocked at L2 (`netlink.LinkSetIsolated`) + L3 (`iptables`)** |
+| **Host Localhost / Port Protection** | Manual firewalling required    | **Blocked via `STRATA_INPUT` `iptables` DROP rules**            |
+| **Network Mode**                     | Static at container creation   | **Live per-VM toggle between NAT Internet & Air-Gap**           |
 
 ---
 
@@ -91,6 +93,7 @@ flowchart TB
 ```
 
 ### Request Lifecycle (How Code Executes)
+
 1. **Provisioning (`sandbox.Manager.Create`):**
    - Allocates a short 8-char hex ID (`sb-a1b2c3d4`), a Linux TAP device (`tap-a1b2c3d4`, within Linux's 15-char `IFNAMSIZ` kernel limit), a deterministic MAC (`06:00:AC:10:XX:YY`), and an IP from `172.16.0.1/16`.
    - Clones `data/base-rootfs.ext4` to `data/sandboxes/sb-a1b2c3d4.ext4` via `cp --reflink=auto` (`<1 ms` zero-copy CoW on `btrfs`/`xfs`).
@@ -208,6 +211,7 @@ StrataVM enforces defense-in-depth across five layers:
 ## Quickstart Guide
 
 ### 1. Install the Firecracker Binary
+
 Download the pinned Firecracker `v1.4.1` binary into `./bin/firecracker`:
 
 ```bash
@@ -215,6 +219,7 @@ Download the pinned Firecracker `v1.4.1` binary into `./bin/firecracker`:
 ```
 
 ### 2. Build the Polyglot RootFS & Strata CLI
+
 Compile the static in-guest agent (`cmd/guest-agent`), build the polyglot `data/base-rootfs.ext4` image (`Python 3.12`, `Node.js`, `C/C++20`, `Go`, `Bash`, `curl`), and compile the `./strata` binary:
 
 ```bash
@@ -223,6 +228,7 @@ go build -o strata .
 ```
 
 ### 3. Start the StrataVM Go Fiber Daemon
+
 Run the host control plane on port `8090` (requires `sudo` for `/dev/kvm`, `br-strata`, and `iptables`):
 
 ```bash
@@ -230,6 +236,7 @@ sudo ./strata serve --port 8090
 ```
 
 ### 4. Launch StrataVM Studio (SvelteKit + Gemini UI)
+
 In a second terminal, configure `web/.env` and start the frontend workbench:
 
 ```bash
@@ -283,26 +290,26 @@ func main() { fmt.Println("Hello from Go inside KVM!") }'
 
 Default daemon base URL: `http://localhost:8090`
 
-| Method | Endpoint | Description |
-| :--- | :--- | :--- |
-| `GET` | `/api/health` | Daemon health, `/dev/kvm` availability, active/max VM slots, rootfs & kernel readiness |
-| `POST` | `/api/sandboxes` | Boot a stateful Firecracker microVM (`tenant_id`, `cpu`, `memory_mb`, `ttl_sec`, `allow_internet`) |
-| `GET` | `/api/sandboxes` | List active microVMs (optional `?tenant_id=` filter) |
-| `GET` | `/api/sandboxes/:id` | Inspect metadata, IP, boot latency, and remaining TTL for a sandbox |
-| `DELETE` | `/api/sandboxes/:id` | Stop Firecracker VM, delete TAP + firewall rules, and remove CoW rootfs clone |
-| `DELETE` | `/api/sandboxes` | Destroy all active sandboxes |
-| `POST` | `/api/sandboxes/:id/exec` | Execute code (`python`, `node`, `cpp`, `c`, `go`, `bash`, `sh`) with timeout & output capture |
-| `PATCH` | `/api/sandboxes/:id/internet` | Live-toggle outbound internet (`{"allow_internet": true\|false}`) |
-| `GET` | `/api/sandboxes/:id/files` | List files in `/workspace` (or read file content via `?path=foo.svg`) |
-| `POST` | `/api/sandboxes/:id/files` | Write text or base64 file into `/workspace` |
-| `DELETE` | `/api/sandboxes/:id/files` | Delete a file in `/workspace` (`?path=...`) |
-| `GET` | `/api/sandboxes/:id/files/download` | Download a `/workspace` file as an HTTP attachment (`?path=...`) |
-| `GET` | `/api/sandboxes/:id/services` | List persistent background web services & recent logs inside the VM |
-| `POST` | `/api/sandboxes/:id/services` | Launch a persistent background server (`name`, `port`, `language`, `code`) |
-| `DELETE` | `/api/sandboxes/:id/services/:name` | Terminate a background service process group |
-| `POST` | `/api/run` | Ephemeral one-shot boot + execute + destroy in a single HTTP call |
-| `GET` | `/ws/events` | Real-time WebSocket JSON stream of VM boot, exec, service, and firewall events |
-| `ALL` | `/preview/:id/:port/*` | HTTP reverse proxy into a running web service inside sandbox `:id` on `:port` |
+| Method   | Endpoint                            | Description                                                                                        |
+| :------- | :---------------------------------- | :------------------------------------------------------------------------------------------------- |
+| `GET`    | `/api/health`                       | Daemon health, `/dev/kvm` availability, active/max VM slots, rootfs & kernel readiness             |
+| `POST`   | `/api/sandboxes`                    | Boot a stateful Firecracker microVM (`tenant_id`, `cpu`, `memory_mb`, `ttl_sec`, `allow_internet`) |
+| `GET`    | `/api/sandboxes`                    | List active microVMs (optional `?tenant_id=` filter)                                               |
+| `GET`    | `/api/sandboxes/:id`                | Inspect metadata, IP, boot latency, and remaining TTL for a sandbox                                |
+| `DELETE` | `/api/sandboxes/:id`                | Stop Firecracker VM, delete TAP + firewall rules, and remove CoW rootfs clone                      |
+| `DELETE` | `/api/sandboxes`                    | Destroy all active sandboxes                                                                       |
+| `POST`   | `/api/sandboxes/:id/exec`           | Execute code (`python`, `node`, `cpp`, `c`, `go`, `bash`, `sh`) with timeout & output capture      |
+| `PATCH`  | `/api/sandboxes/:id/internet`       | Live-toggle outbound internet (`{"allow_internet": true\|false}`)                                  |
+| `GET`    | `/api/sandboxes/:id/files`          | List files in `/workspace` (or read file content via `?path=foo.svg`)                              |
+| `POST`   | `/api/sandboxes/:id/files`          | Write text or base64 file into `/workspace`                                                        |
+| `DELETE` | `/api/sandboxes/:id/files`          | Delete a file in `/workspace` (`?path=...`)                                                        |
+| `GET`    | `/api/sandboxes/:id/files/download` | Download a `/workspace` file as an HTTP attachment (`?path=...`)                                   |
+| `GET`    | `/api/sandboxes/:id/services`       | List persistent background web services & recent logs inside the VM                                |
+| `POST`   | `/api/sandboxes/:id/services`       | Launch a persistent background server (`name`, `port`, `language`, `code`)                         |
+| `DELETE` | `/api/sandboxes/:id/services/:name` | Terminate a background service process group                                                       |
+| `POST`   | `/api/run`                          | Ephemeral one-shot boot + execute + destroy in a single HTTP call                                  |
+| `GET`    | `/ws/events`                        | Real-time WebSocket JSON stream of VM boot, exec, service, and firewall events                     |
+| `ALL`    | `/preview/:id/:port/*`              | HTTP reverse proxy into a running web service inside sandbox `:id` on `:port`                      |
 
 ### Quick `curl` Example (One-Shot Ephemeral Execution)
 
@@ -322,24 +329,24 @@ curl -s http://localhost:8090/api/run \
 
 ### Host Daemon (`.env` in repository root)
 
-| Variable | Default | Description |
-| :--- | :--- | :--- |
-| `STRATA_ADDR` | `:8090` | Bind address for the Go Fiber daemon |
-| `STRATA_API_URL` | `http://localhost:8090` | Default daemon URL used by `./strata` CLI commands |
-| `DATA_DIR` | `./data` | Directory for `vms.json`, `base-rootfs.ext4`, and per-VM clones |
-| `BASE_ROOTFS_PATH` | `./data/base-rootfs.ext4` | Path to the master polyglot `ext4` root filesystem |
-| `KERNEL_PATH` | `./assets/kernel/vmlinux` | Path to the uncompressed guest Linux kernel |
-| `FIRECRACKER_BIN` | `./bin/firecracker` | Path to the Firecracker VMM binary (`v1.4.1`) |
-| `MAX_SANDBOXES` | `10` | Maximum concurrent active microVMs allowed on the host |
+| Variable           | Default                   | Description                                                     |
+| :----------------- | :------------------------ | :-------------------------------------------------------------- |
+| `STRATA_ADDR`      | `:8090`                   | Bind address for the Go Fiber daemon                            |
+| `STRATA_API_URL`   | `http://localhost:8090`   | Default daemon URL used by `./strata` CLI commands              |
+| `DATA_DIR`         | `./data`                  | Directory for `vms.json`, `base-rootfs.ext4`, and per-VM clones |
+| `BASE_ROOTFS_PATH` | `./data/base-rootfs.ext4` | Path to the master polyglot `ext4` root filesystem              |
+| `KERNEL_PATH`      | `./assets/kernel/vmlinux` | Path to the uncompressed guest Linux kernel                     |
+| `FIRECRACKER_BIN`  | `./bin/firecracker`       | Path to the Firecracker VMM binary (`v1.4.1`)                   |
+| `MAX_SANDBOXES`    | `10`                      | Maximum concurrent active microVMs allowed on the host          |
 
 ### Web Studio (`web/.env`)
 
-| Variable | Default | Description |
-| :--- | :--- | :--- |
-| `GEMINI_API_KEY` | *(required for Agent tab)* | Google AI Studio API key (`https://aistudio.google.com/apikey`) |
-| `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Gemini model ID used by `/api/agent` (changeable without code edits) |
-| `GEMINI_MAX_TURNS` | `15` | Maximum autonomous tool-calling turns per agent prompt |
-| `PUBLIC_STRATA_API_URL` | `http://localhost:8090` | Upstream StrataVM Go Fiber daemon URL |
+| Variable                | Default                    | Description                                                          |
+| :---------------------- | :------------------------- | :------------------------------------------------------------------- |
+| `GEMINI_API_KEY`        | _(required for Agent tab)_ | Google AI Studio API key (`https://aistudio.google.com/apikey`)      |
+| `GEMINI_MODEL`          | `gemini-3.5-flash-lite`    | Gemini model ID used by `/api/agent` (changeable without code edits) |
+| `GEMINI_MAX_TURNS`      | `15`                       | Maximum autonomous tool-calling turns per agent prompt               |
+| `PUBLIC_STRATA_API_URL` | `http://localhost:8090`    | Upstream StrataVM Go Fiber daemon URL                                |
 
 ---
 
