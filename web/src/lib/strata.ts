@@ -58,6 +58,42 @@ export interface FileContent {
 	size: number;
 }
 
+export interface ServiceInfo {
+	name: string;
+	port: number;
+	pid: number;
+	status: string;
+	exit_code?: number;
+	started_at: string;
+	logs: string;
+	preview_url?: string;
+}
+
+export interface EngineEvent {
+	timestamp: string;
+	type: string;
+	sandbox_id?: string;
+	message: string;
+	meta?: Record<string, unknown>;
+}
+
+export function getPublicDaemonUrl(): string {
+	return (env.PUBLIC_STRATA_API_URL || 'http://localhost:8090').replace(/\/+$/, '');
+}
+
+export function getPreviewUrl(id: string, port: number): string {
+	return `${getPublicDaemonUrl()}/preview/${encodeURIComponent(id)}/${port}/`;
+}
+
+export function getFileDownloadUrl(id: string, filePath: string): string {
+	return `/strata-api/sandboxes/${encodeURIComponent(id)}/files/download?path=${encodeURIComponent(filePath)}`;
+}
+
+export function getEventsWsUrl(): string {
+	const base = getPublicDaemonUrl();
+	return base.replace(/^http/i, 'ws') + '/ws/events';
+}
+
 export function getStrataBaseUrl(): string {
 	// In the browser, route through SvelteKit's same-origin proxy (/strata-api -> :8090/api)
 	// so CORS/Private-Network-Access restrictions can never block UI requests.
@@ -210,6 +246,37 @@ export const strataApi = {
 		strataFetch<FileContent>(
 			`/api/sandboxes/${encodeURIComponent(id)}/files/content?path=${encodeURIComponent(filePath)}`,
 			{},
+			undefined,
+			baseUrl
+		),
+
+	listServices: (id: string, baseUrl?: string) =>
+		strataFetch<{ services: ServiceInfo[] }>(
+			`/api/sandboxes/${encodeURIComponent(id)}/services`,
+			{},
+			undefined,
+			baseUrl
+		),
+
+	startService: (
+		id: string,
+		payload: { name: string; port: number; language: string; code: string },
+		baseUrl?: string
+	) =>
+		strataFetch<ServiceInfo>(
+			`/api/sandboxes/${encodeURIComponent(id)}/services`,
+			{
+				method: 'POST',
+				body: JSON.stringify(payload)
+			},
+			undefined,
+			baseUrl
+		),
+
+	stopService: (id: string, name: string, baseUrl?: string) =>
+		strataFetch<{ stopped: string }>(
+			`/api/sandboxes/${encodeURIComponent(id)}/services/${encodeURIComponent(name)}`,
+			{ method: 'DELETE' },
 			undefined,
 			baseUrl
 		)

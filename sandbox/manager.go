@@ -138,6 +138,35 @@ type WriteFileRequest struct {
 	Base64  string `json:"base64,omitempty"`
 }
 
+type EngineEvent struct {
+	Timestamp time.Time      `json:"timestamp"`
+	Type      string         `json:"type"`
+	SandboxID string         `json:"sandbox_id,omitempty"`
+	Message   string         `json:"message"`
+	Meta      map[string]any `json:"meta,omitempty"`
+}
+
+type StartServiceRequest struct {
+	Name     string            `json:"name"`
+	Port     int               `json:"port"`
+	Language string            `json:"language"`
+	Code     string            `json:"code"`
+	Command  []string          `json:"command,omitempty"`
+	Env      map[string]string `json:"env,omitempty"`
+	WorkDir  string            `json:"workdir,omitempty"`
+}
+
+type ServiceInfo struct {
+	Name       string    `json:"name"`
+	Port       int       `json:"port"`
+	PID        int       `json:"pid"`
+	Status     string    `json:"status"`
+	ExitCode   int       `json:"exit_code,omitempty"`
+	StartedAt  time.Time `json:"started_at"`
+	Logs       string    `json:"logs"`
+	PreviewURL string    `json:"preview_url,omitempty"`
+}
+
 type HealthStatus struct {
 	Status          string `json:"status"`
 	ActiveSandboxes int    `json:"active_sandboxes"`
@@ -153,6 +182,7 @@ type Service interface {
 	Health() HealthStatus
 	Create(ctx context.Context, req CreateRequest) (*SandboxInfo, error)
 	Get(id string) (*SandboxInfo, error)
+	SandboxIP(id string) (string, error)
 	List(tenantID string) []SandboxInfo
 	Exec(ctx context.Context, id string, req ExecRequest) (*ExecResult, error)
 	RunOnce(ctx context.Context, req RunOnceRequest) (*RunOnceResult, error)
@@ -161,6 +191,10 @@ type Service interface {
 	ReadFile(ctx context.Context, id, relPath string) (*FileContent, error)
 	WriteFile(ctx context.Context, id string, req WriteFileRequest) error
 	DeleteFile(ctx context.Context, id, relPath string) error
+	StartService(ctx context.Context, id string, req StartServiceRequest) (*ServiceInfo, error)
+	ListServices(ctx context.Context, id string) ([]ServiceInfo, error)
+	StopService(ctx context.Context, id, name string) error
+	SubscribeEvents() (<-chan EngineEvent, func())
 	Destroy(id string) error
 	DestroyAll() int
 	Shutdown() error
@@ -188,6 +222,9 @@ type Manager struct {
 
 	mu        sync.RWMutex
 	sandboxes map[string]*managedSandbox
+
+	evMu        sync.RWMutex
+	subscribers map[chan EngineEvent]struct{}
 
 	stopCh   chan struct{}
 	stopOnce sync.Once
@@ -303,9 +340,10 @@ func NewManager(cfg Config) (*Manager, error) {
 			Subnet:  ipNet.String(),
 			Gateway: gwIP.To4().String(),
 		},
-		tracker:   &tracker,
-		logger:    logger,
-		sandboxes: make(map[string]*managedSandbox),
+		tracker:     &tracker,
+		logger:      logger,
+		sandboxes:   make(map[string]*managedSandbox),
+		subscribers: make(map[chan EngineEvent]struct{}),
 		httpClient: &http.Client{
 			Timeout: 65 * time.Second,
 		},
@@ -412,6 +450,42 @@ func cloneRootFS(src, dst string) error {
 		return fmt.Errorf("clone rootfs failed: %w (%s)", err, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+func (m *Manager) SubscribeEvents() (<-chan EngineEvent, func()) {
+	ch := make(chan EngineEvent, 64)
+	m.evMu.Lock()
+	m.subscribers[ch] = struct{}{}
+	m.evMu.Unlock()
+
+	var once sync.Once
+	unsub := func() {
+		once.Do(func() {
+			m.evMu.Lock()
+			delete(m.subscribers, ch)
+			m.evMu.Unlock()
+		})
+	}
+	return ch, unsub
+}
+
+func (m *Manager) emit(eventType, sandboxID, message string, meta map[string]any) {
+	ev := EngineEvent{
+		Timestamp: time.Now().UTC(),
+		Type:      eventType,
+		SandboxID: sandboxID,
+		Message:   message,
+		Meta:      meta,
+	}
+	m.evMu.RLock()
+	for ch := range m.subscribers {
+		select {
+		case ch <- ev:
+		default:
+			// Drop if subscriber buffer is full so engine ops never block.
+		}
+	}
+	m.evMu.RUnlock()
 }
 
 func (m *Manager) Health() HealthStatus {
@@ -539,6 +613,7 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (*SandboxInfo, 
 	rootfsCopy = filepath.Join(m.cfg.DataDir, "sandboxes", sandboxID+".ext4")
 	socketPath = filepath.Join(m.cfg.DataDir, "sockets", sandboxID+".sock")
 
+	m.emit("rootfs_cloning", sandboxID, fmt.Sprintf("Cloning base rootfs via btrfs CoW for %s...", sandboxID), nil)
 	if err := cloneRootFS(m.cfg.BaseRootFSPath, rootfsCopy); err != nil {
 		return nil, err
 	}
@@ -547,6 +622,10 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (*SandboxInfo, 
 		return nil, err
 	}
 	tapCreated = true
+	m.emit("tap_created", sandboxID, fmt.Sprintf("Attached isolated TAP %s (%s) to %s", tapName, ipAddr, m.cfg.BridgeName), map[string]any{
+		"tap": tapName,
+		"ip":  ipAddr,
+	})
 
 	if !allowInternet {
 		if err := network.SetVMInternetAccess(ipAddr, false); err != nil {
@@ -574,6 +653,7 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (*SandboxInfo, 
 		return nil, fmt.Errorf("configure Firecracker VM: %w", err)
 	}
 
+	m.emit("vm_booting", sandboxID, fmt.Sprintf("Booting Firecracker microVM %s (%d vCPU, %d MiB)...", sandboxID, cpu, memMB), nil)
 	bootStart := time.Now()
 	if err := vmInstance.Start(); err != nil {
 		_ = vmInstance.Stop()
@@ -647,6 +727,11 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (*SandboxInfo, 
 
 	cleanupOnErr = false
 	m.logger.Info("Sandbox ready", "id", sandboxID, "ip", ipAddr, "boot_ms", bootTimeMs, "internet", allowInternet)
+	m.emit("vm_ready", sandboxID, fmt.Sprintf("MicroVM %s ready in %d ms (%s)", sandboxID, bootTimeMs, ipAddr), map[string]any{
+		"boot_time_ms":   bootTimeMs,
+		"ip":             ipAddr,
+		"allow_internet": allowInternet,
+	})
 	return &info, nil
 }
 
@@ -713,6 +798,17 @@ func (m *Manager) Get(id string) (*SandboxInfo, error) {
 	return &cp, nil
 }
 
+func (m *Manager) SandboxIP(id string) (string, error) {
+	sb, err := m.getSandbox(id)
+	if err != nil {
+		return "", err
+	}
+	sb.mu.Lock()
+	ip := sb.info.IPAddress
+	sb.mu.Unlock()
+	return ip, nil
+}
+
 func (m *Manager) List(tenantID string) []SandboxInfo {
 	m.mu.RLock()
 	out := make([]SandboxInfo, 0, len(m.sandboxes))
@@ -741,6 +837,14 @@ func (m *Manager) Exec(ctx context.Context, id string, req ExecRequest) (*ExecRe
 	ipAddr := m.touchSandbox(sb, 1)
 	defer m.touchSandbox(sb, -1)
 
+	langLabel := req.Language
+	if langLabel == "" {
+		langLabel = "python"
+	}
+	m.emit("exec_started", id, fmt.Sprintf("Running %s code inside %s...", langLabel, id), map[string]any{
+		"language": langLabel,
+	})
+
 	payload, err := json.Marshal(req)
 	if err != nil {
 		return nil, err
@@ -755,6 +859,7 @@ func (m *Manager) Exec(ctx context.Context, id string, req ExecRequest) (*ExecRe
 
 	resp, err := m.httpClient.Do(httpReq)
 	if err != nil {
+		m.emit("exec_failed", id, fmt.Sprintf("Exec failed in %s: %v", id, err), nil)
 		return nil, fmt.Errorf("guest-agent exec request failed (sandbox may have crashed or been wiped): %w", err)
 	}
 	defer resp.Body.Close()
@@ -768,6 +873,11 @@ func (m *Manager) Exec(ctx context.Context, id string, req ExecRequest) (*ExecRe
 	if err := json.NewDecoder(resp.Body).Decode(&res); err != nil {
 		return nil, fmt.Errorf("decode guest-agent response: %w", err)
 	}
+	m.emit("exec_finished", id, fmt.Sprintf("Finished %s in %d ms (exit %d)", langLabel, res.DurationMs, res.ExitCode), map[string]any{
+		"exit_code":   res.ExitCode,
+		"duration_ms": res.DurationMs,
+		"timed_out":   res.TimedOut,
+	})
 	return &res, nil
 }
 
@@ -825,6 +935,14 @@ func (m *Manager) SetInternet(id string, allow bool) (*SandboxInfo, error) {
 	sb.info.AllowInternet = allow
 	cp := sb.info
 	sb.mu.Unlock()
+
+	mode := "Air-Gapped"
+	if allow {
+		mode = "Internet ON"
+	}
+	m.emit("internet_toggled", id, fmt.Sprintf("Firewall updated for %s: %s", id, mode), map[string]any{
+		"allow_internet": allow,
+	})
 	return &cp, nil
 }
 
@@ -945,6 +1063,120 @@ func (m *Manager) DeleteFile(ctx context.Context, id, relPath string) error {
 	return nil
 }
 
+func (m *Manager) StartService(ctx context.Context, id string, req StartServiceRequest) (*ServiceInfo, error) {
+	sb, err := m.getSandbox(id)
+	if err != nil {
+		return nil, err
+	}
+	ipAddr := m.touchSandbox(sb, 1)
+	defer m.touchSandbox(sb, -1)
+
+	if req.Name == "" {
+		req.Name = "webapp"
+	}
+	m.emit("service_starting", id, fmt.Sprintf("Starting background service %q on port %d...", req.Name, req.Port), map[string]any{
+		"name": req.Name,
+		"port": req.Port,
+	})
+
+	payload, err := json.Marshal(req)
+	if err != nil {
+		return nil, err
+	}
+	targetURL := fmt.Sprintf("http://%s:%d/services", ipAddr, guestAgentPort)
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, bytes.NewReader(payload))
+	if err != nil {
+		return nil, err
+	}
+	httpReq.Header.Set("Content-Type", "application/json")
+
+	resp, err := m.httpClient.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("guest-agent start service failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return nil, fmt.Errorf("start service failed (%d): %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+
+	var info ServiceInfo
+	if err := json.NewDecoder(resp.Body).Decode(&info); err != nil {
+		return nil, err
+	}
+	if info.Port > 0 {
+		info.PreviewURL = fmt.Sprintf("/preview/%s/%d/", id, info.Port)
+	}
+
+	m.emit("service_started", id, fmt.Sprintf("Service %q live on %s:%d", info.Name, id, info.Port), map[string]any{
+		"name":        info.Name,
+		"port":        info.Port,
+		"preview_url": info.PreviewURL,
+	})
+	return &info, nil
+}
+
+func (m *Manager) ListServices(ctx context.Context, id string) ([]ServiceInfo, error) {
+	sb, err := m.getSandbox(id)
+	if err != nil {
+		return nil, err
+	}
+	ipAddr := m.touchSandbox(sb, 1)
+	defer m.touchSandbox(sb, -1)
+
+	targetURL := fmt.Sprintf("http://%s:%d/services", ipAddr, guestAgentPort)
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := m.httpClient.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("guest-agent list services failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	var wrapper struct {
+		Services []ServiceInfo `json:"services"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&wrapper); err != nil {
+		return nil, err
+	}
+	for i := range wrapper.Services {
+		if wrapper.Services[i].Port > 0 {
+			wrapper.Services[i].PreviewURL = fmt.Sprintf("/preview/%s/%d/", id, wrapper.Services[i].Port)
+		}
+	}
+	return wrapper.Services, nil
+}
+
+func (m *Manager) StopService(ctx context.Context, id, name string) error {
+	sb, err := m.getSandbox(id)
+	if err != nil {
+		return err
+	}
+	ipAddr := m.touchSandbox(sb, 1)
+	defer m.touchSandbox(sb, -1)
+
+	targetURL := fmt.Sprintf("http://%s:%d/services?name=%s", ipAddr, guestAgentPort, url.QueryEscape(name))
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodDelete, targetURL, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := m.httpClient.Do(httpReq)
+	if err != nil {
+		return fmt.Errorf("guest-agent stop service failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return fmt.Errorf("stop service failed (%d): %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	m.emit("service_stopped", id, fmt.Sprintf("Stopped service %q in %s", name, id), map[string]any{"name": name})
+	return nil
+}
+
 func (m *Manager) Destroy(id string) error {
 	m.mu.Lock()
 	sb, ok := m.sandboxes[id]
@@ -979,6 +1211,7 @@ func (m *Manager) Destroy(id string) error {
 	_ = m.tracker.RemoveVM(m.cfg.BridgeName, id)
 
 	m.logger.Info("Sandbox destroyed", "id", id, "ip", sb.info.IPAddress)
+	m.emit("vm_destroyed", id, fmt.Sprintf("Sandbox %s destroyed (%s released)", id, sb.info.IPAddress), nil)
 	return errors.Join(errs...)
 }
 

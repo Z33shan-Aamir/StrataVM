@@ -9,10 +9,12 @@ import (
 	"fmt"
 	"io/fs"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,11 +24,12 @@ import (
 )
 
 const (
-	defaultTimeoutMs = 15000
-	maxTimeoutMs     = 60000
-	maxOutputBytes   = 1 << 20 // 1 MiB per stream
-	maxFileReadBytes = 5 << 20 // 5 MiB max file read over JSON
-	maxListedFiles   = 300
+	defaultTimeoutMs  = 15000
+	maxTimeoutMs      = 60000
+	maxOutputBytes    = 1 << 20 // 1 MiB per stream
+	maxServiceLogSize = 64 << 10
+	maxFileReadBytes  = 5 << 20 // 5 MiB max file read over JSON
+	maxListedFiles    = 300
 )
 
 type ExecRequest struct {
@@ -65,6 +68,52 @@ type WriteFileRequest struct {
 	Path    string `json:"path"`
 	Content string `json:"content"`
 	Base64  string `json:"base64"`
+}
+
+type StartServiceRequest struct {
+	Name     string            `json:"name"`
+	Port     int               `json:"port"`
+	Language string            `json:"language"`
+	Code     string            `json:"code"`
+	Command  []string          `json:"command"`
+	Env      map[string]string `json:"env"`
+	WorkDir  string            `json:"workdir"`
+}
+
+type ServiceInfo struct {
+	Name      string    `json:"name"`
+	Port      int       `json:"port"`
+	PID       int       `json:"pid"`
+	Status    string    `json:"status"`
+	ExitCode  int       `json:"exit_code,omitempty"`
+	StartedAt time.Time `json:"started_at"`
+	Logs      string    `json:"logs"`
+}
+
+type managedService struct {
+	mu        sync.Mutex
+	name      string
+	port      int
+	pid       int
+	startedAt time.Time
+	status    string
+	exitCode  int
+	logs      *cappedBuffer
+	doneCh    chan struct{}
+}
+
+func (s *managedService) snapshot() ServiceInfo {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return ServiceInfo{
+		Name:      s.name,
+		Port:      s.port,
+		PID:       s.pid,
+		Status:    s.status,
+		ExitCode:  s.exitCode,
+		StartedAt: s.startedAt,
+		Logs:      s.logs.String(),
+	}
 }
 
 type cappedBuffer struct {
@@ -111,6 +160,8 @@ type Agent struct {
 	workspace   string
 	activeExecs atomic.Int32
 	reapMu      sync.Mutex
+	svcMu       sync.Mutex
+	services    map[string]*managedService
 }
 
 func NewAgent(workspace string) (*Agent, error) {
@@ -121,7 +172,10 @@ func NewAgent(workspace string) (*Agent, error) {
 	if err := os.MkdirAll(abs, 0755); err != nil {
 		return nil, err
 	}
-	return &Agent{workspace: abs}, nil
+	return &Agent{
+		workspace: abs,
+		services:  make(map[string]*managedService),
+	}, nil
 }
 
 func (a *Agent) Handler() http.Handler {
@@ -132,7 +186,24 @@ func (a *Agent) Handler() http.Handler {
 	mux.HandleFunc("GET /files/content", a.handleReadFile)
 	mux.HandleFunc("POST /files", a.handleWriteFile)
 	mux.HandleFunc("DELETE /files", a.handleDeleteFile)
+	mux.HandleFunc("GET /services", a.handleListServices)
+	mux.HandleFunc("POST /services", a.handleStartService)
+	mux.HandleFunc("DELETE /services", a.handleStopService)
 	return mux
+}
+
+func (a *Agent) hasRunningServices() bool {
+	a.svcMu.Lock()
+	defer a.svcMu.Unlock()
+	for _, s := range a.services {
+		s.mu.Lock()
+		running := s.status == "running"
+		s.mu.Unlock()
+		if running {
+			return true
+		}
+	}
+	return false
 }
 
 func (a *Agent) reapOrphansIfIdle() {
@@ -141,7 +212,7 @@ func (a *Agent) reapOrphansIfIdle() {
 	}
 	a.reapMu.Lock()
 	defer a.reapMu.Unlock()
-	if a.activeExecs.Load() != 0 {
+	if a.activeExecs.Load() != 0 || a.hasRunningServices() {
 		return
 	}
 	for {
@@ -463,6 +534,188 @@ func (a *Agent) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"deleted": rel})
+}
+
+func (a *Agent) stopServiceByName(name string) bool {
+	a.svcMu.Lock()
+	svc, ok := a.services[name]
+	if ok {
+		delete(a.services, name)
+	}
+	a.svcMu.Unlock()
+	if !ok {
+		return false
+	}
+	if svc.pid > 0 {
+		_ = syscall.Kill(-svc.pid, syscall.SIGKILL)
+	}
+	select {
+	case <-svc.doneCh:
+	case <-time.After(500 * time.Millisecond):
+	}
+	return true
+}
+
+func (a *Agent) handleStartService(w http.ResponseWriter, r *http.Request) {
+	var req StartServiceRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2<<20)).Decode(&req); err != nil {
+		writeErr(w, http.StatusBadRequest, fmt.Sprintf("invalid request JSON: %v", err))
+		return
+	}
+	if len(req.Command) == 0 && strings.TrimSpace(req.Code) == "" {
+		writeErr(w, http.StatusBadRequest, "either 'code' or 'command' is required")
+		return
+	}
+	name := strings.TrimSpace(req.Name)
+	if name == "" {
+		name = "webapp"
+	}
+	if strings.ContainsAny(name, `/\ `) {
+		writeErr(w, http.StatusBadRequest, "invalid service name")
+		return
+	}
+	if req.Port != 0 && (req.Port < 1024 || req.Port > 65535 || req.Port == 8080) {
+		writeErr(w, http.StatusBadRequest, "port must be between 1024 and 65535 (excluding guest-agent port 8080)")
+		return
+	}
+
+	argv, err := resolveCommand(ExecRequest{
+		Language: req.Language,
+		Code:     req.Code,
+		Command:  req.Command,
+	})
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	workDir := a.workspace
+	if req.WorkDir != "" {
+		workDir, err = a.safePath(req.WorkDir)
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if err := os.MkdirAll(workDir, 0755); err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+
+	// Replace any existing service with the same name so re-runs bind cleanly.
+	a.stopServiceByName(name)
+
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Dir = workDir
+	cmd.Env = append(os.Environ(), "PYTHONUNBUFFERED=1", "PYTHONDONTWRITEBYTECODE=1")
+	if req.Port > 0 {
+		cmd.Env = append(cmd.Env, fmt.Sprintf("PORT=%d", req.Port))
+	}
+	for k, v := range req.Env {
+		if k != "" && !strings.Contains(k, "=") {
+			cmd.Env = append(cmd.Env, k+"="+v)
+		}
+	}
+
+	logs := newCappedBuffer(maxServiceLogSize)
+	cmd.Stdout = logs
+	cmd.Stderr = logs
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+
+	if err := cmd.Start(); err != nil {
+		writeErr(w, http.StatusInternalServerError, fmt.Sprintf("failed to start service: %v", err))
+		return
+	}
+
+	svc := &managedService{
+		name:      name,
+		port:      req.Port,
+		pid:       cmd.Process.Pid,
+		startedAt: time.Now().UTC(),
+		status:    "running",
+		logs:      logs,
+		doneCh:    make(chan struct{}),
+	}
+
+	a.svcMu.Lock()
+	a.services[name] = svc
+	a.svcMu.Unlock()
+
+	go func() {
+		waitErr := cmd.Wait()
+		code := 0
+		if waitErr != nil {
+			var exitErr *exec.ExitError
+			if errors.As(waitErr, &exitErr) {
+				code = exitErr.ExitCode()
+			} else {
+				code = -1
+			}
+		}
+		svc.mu.Lock()
+		svc.status = "exited"
+		svc.exitCode = code
+		svc.mu.Unlock()
+		close(svc.doneCh)
+	}()
+
+	// Wait briefly for port readiness or fast-fail crash detection.
+	if req.Port > 0 {
+		deadline := time.Now().Add(3500 * time.Millisecond)
+		addr := fmt.Sprintf("127.0.0.1:%d", req.Port)
+		for time.Now().Before(deadline) {
+			select {
+			case <-svc.doneCh:
+				snap := svc.snapshot()
+				writeErr(w, http.StatusBadRequest, fmt.Sprintf("service %q exited early (code %d): %s", name, snap.ExitCode, strings.TrimSpace(snap.Logs)))
+				return
+			default:
+			}
+			conn, dialErr := net.DialTimeout("tcp", addr, 100*time.Millisecond)
+			if dialErr == nil {
+				_ = conn.Close()
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+	} else {
+		select {
+		case <-svc.doneCh:
+			snap := svc.snapshot()
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("service %q exited early (code %d): %s", name, snap.ExitCode, strings.TrimSpace(snap.Logs)))
+			return
+		case <-time.After(150 * time.Millisecond):
+		}
+	}
+
+	writeJSON(w, http.StatusOK, svc.snapshot())
+}
+
+func (a *Agent) handleListServices(w http.ResponseWriter, _ *http.Request) {
+	a.svcMu.Lock()
+	list := make([]ServiceInfo, 0, len(a.services))
+	for _, s := range a.services {
+		list = append(list, s.snapshot())
+	}
+	a.svcMu.Unlock()
+
+	sort.Slice(list, func(i, j int) bool {
+		return list[i].StartedAt.After(list[j].StartedAt)
+	})
+	writeJSON(w, http.StatusOK, map[string]any{"services": list})
+}
+
+func (a *Agent) handleStopService(w http.ResponseWriter, r *http.Request) {
+	name := strings.TrimSpace(r.URL.Query().Get("name"))
+	if name == "" {
+		writeErr(w, http.StatusBadRequest, "missing 'name' query parameter")
+		return
+	}
+	if !a.stopServiceByName(name) {
+		writeErr(w, http.StatusNotFound, fmt.Sprintf("service %q not found", name))
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"stopped": name})
 }
 
 func main() {

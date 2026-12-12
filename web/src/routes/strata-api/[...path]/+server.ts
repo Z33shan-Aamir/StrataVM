@@ -29,6 +29,8 @@ const proxyToStrata: RequestHandler = async ({ params, request, url }) => {
 		const respHeaders = new Headers();
 		const upstreamCT = upstream.headers.get('content-type');
 		if (upstreamCT) respHeaders.set('content-type', upstreamCT);
+		const upstreamCD = upstream.headers.get('content-disposition');
+		if (upstreamCD) respHeaders.set('content-disposition', upstreamCD);
 
 		return new Response(respBody, {
 			status: upstream.status,

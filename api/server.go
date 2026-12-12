@@ -1,13 +1,20 @@
 package api
 
 import (
+	"encoding/base64"
 	"errors"
+	"fmt"
+	"mime"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/Z33shan-Aamir/StrataVM/sandbox"
+	"github.com/gofiber/contrib/websocket"
 	"github.com/gofiber/fiber/v2"
 	"github.com/gofiber/fiber/v2/middleware/cors"
+	"github.com/gofiber/fiber/v2/middleware/proxy"
 	"github.com/gofiber/fiber/v2/middleware/recover"
 )
 
@@ -176,6 +183,80 @@ func (s *Server) registerRoutes() {
 		return c.JSON(fc)
 	})
 
+	apiGroup.Get("/sandboxes/:id/files/download", func(c *fiber.Ctx) error {
+		relPath := strings.TrimSpace(c.Query("path"))
+		if relPath == "" {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "missing 'path' query parameter"})
+		}
+		fc, err := s.svc.ReadFile(c.UserContext(), c.Params("id"), relPath)
+		if err != nil {
+			return respondError(c, err)
+		}
+		var data []byte
+		if fc.IsBinary && fc.Base64 != "" {
+			data, err = base64.StdEncoding.DecodeString(fc.Base64)
+			if err != nil {
+				return c.Status(fiber.StatusInternalServerError).JSON(fiber.Map{"error": "failed to decode binary file"})
+			}
+		} else {
+			data = []byte(fc.Content)
+		}
+
+		ext := strings.ToLower(filepath.Ext(fc.Path))
+		contentType := mime.TypeByExtension(ext)
+		switch ext {
+		case ".svg":
+			contentType = "image/svg+xml"
+		case ".json":
+			contentType = "application/json"
+		case ".py":
+			contentType = "text/x-python; charset=utf-8"
+		}
+		if contentType == "" {
+			contentType = "application/octet-stream"
+		}
+
+		baseName := filepath.Base(fc.Path)
+		baseName = strings.ReplaceAll(baseName, `"`, "")
+		c.Set(fiber.HeaderContentType, contentType)
+		c.Set(fiber.HeaderContentDisposition, fmt.Sprintf(`attachment; filename="%s"`, baseName))
+		return c.Send(data)
+	})
+
+	apiGroup.Post("/sandboxes/:id/services", func(c *fiber.Ctx) error {
+		var req sandbox.StartServiceRequest
+		if err := c.BodyParser(&req); err != nil {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "invalid request body: " + err.Error()})
+		}
+		if len(req.Command) == 0 && strings.TrimSpace(req.Code) == "" {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "either 'code' or 'command' is required"})
+		}
+		info, err := s.svc.StartService(c.UserContext(), c.Params("id"), req)
+		if err != nil {
+			return respondError(c, err)
+		}
+		return c.Status(fiber.StatusCreated).JSON(info)
+	})
+
+	apiGroup.Get("/sandboxes/:id/services", func(c *fiber.Ctx) error {
+		svcs, err := s.svc.ListServices(c.UserContext(), c.Params("id"))
+		if err != nil {
+			return respondError(c, err)
+		}
+		return c.JSON(fiber.Map{"services": svcs})
+	})
+
+	apiGroup.Delete("/sandboxes/:id/services/:name", func(c *fiber.Ctx) error {
+		name := strings.TrimSpace(c.Params("name"))
+		if name == "" {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "service name is required"})
+		}
+		if err := s.svc.StopService(c.UserContext(), c.Params("id"), name); err != nil {
+			return respondError(c, err)
+		}
+		return c.JSON(fiber.Map{"stopped": name})
+	})
+
 	apiGroup.Post("/sandboxes/:id/files", func(c *fiber.Ctx) error {
 		var req sandbox.WriteFileRequest
 		if err := c.BodyParser(&req); err != nil {
@@ -218,4 +299,102 @@ func (s *Server) registerRoutes() {
 		}
 		return c.JSON(res)
 	})
+
+	// Real-time Go Fiber WebSocket stream of daemon/VM lifecycle events
+	s.app.Use("/ws", func(c *fiber.Ctx) error {
+		if websocket.IsWebSocketUpgrade(c) {
+			return c.Next()
+		}
+		return fiber.ErrUpgradeRequired
+	})
+
+	s.app.Get("/ws/events", websocket.New(func(c *websocket.Conn) {
+		evCh, unsub := s.svc.SubscribeEvents()
+		defer unsub()
+
+		h := s.svc.Health()
+		_ = c.WriteJSON(sandbox.EngineEvent{
+			Timestamp: time.Now().UTC(),
+			Type:      "connected",
+			Message:   "Connected to StrataVM live WebSocket stream",
+			Meta: map[string]any{
+				"active_sandboxes": h.ActiveSandboxes,
+				"max_sandboxes":    h.MaxSandboxes,
+			},
+		})
+
+		closedCh := make(chan struct{})
+		go func() {
+			defer close(closedCh)
+			for {
+				if _, _, err := c.ReadMessage(); err != nil {
+					return
+				}
+			}
+		}()
+
+		pingTicker := time.NewTicker(25 * time.Second)
+		defer pingTicker.Stop()
+
+		for {
+			select {
+			case <-closedCh:
+				return
+			case ev, ok := <-evCh:
+				if !ok {
+					return
+				}
+				if err := c.WriteJSON(ev); err != nil {
+					return
+				}
+			case <-pingTicker.C:
+				if err := c.WriteMessage(websocket.PingMessage, nil); err != nil {
+					return
+				}
+			}
+		}
+	}))
+
+	// Live HTTP Preview Reverse Proxy into microVM web servers: /preview/:id/:port/*
+	handlePreview := func(c *fiber.Ctx) error {
+		id := c.Params("id")
+		port, err := strconv.Atoi(c.Params("port"))
+		if err != nil || port < 1024 || port > 65535 || port == 8080 {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{
+				"error": "preview port must be between 1024 and 65535 (excluding guest-agent port 8080)",
+			})
+		}
+
+		ip, err := s.svc.SandboxIP(id)
+		if err != nil {
+			return respondError(c, err)
+		}
+
+		subPath := c.Params("*")
+		targetURL := fmt.Sprintf("http://%s:%d/%s", ip, port, strings.TrimPrefix(subPath, "/"))
+		if qs := string(c.Request().URI().QueryString()); qs != "" {
+			targetURL += "?" + qs
+		}
+
+		if err := proxy.Do(c, targetURL); err != nil {
+			return c.Status(fiber.StatusBadGateway).JSON(fiber.Map{
+				"error": fmt.Sprintf("could not reach web server inside %s on port %d: %v", id, port, err),
+			})
+		}
+		// Allow embedding previewed sandbox web apps in the Studio iframe
+		c.Response().Header.Del("X-Frame-Options")
+		return nil
+	}
+
+	s.app.All("/preview/:id/:port", func(c *fiber.Ctx) error {
+		if !strings.HasSuffix(c.Path(), "/") {
+			target := fmt.Sprintf("/preview/%s/%s/", c.Params("id"), c.Params("port"))
+			if qs := string(c.Request().URI().QueryString()); qs != "" {
+				target += "?" + qs
+			}
+			return c.Redirect(target, fiber.StatusTemporaryRedirect)
+		}
+		return handlePreview(c)
+	})
+	s.app.All("/preview/:id/:port/*", handlePreview)
 }

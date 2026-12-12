@@ -3,6 +3,9 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -106,4 +109,70 @@ func TestGuestAgentFilesAndTraversalProtection(t *testing.T) {
 	if resp.StatusCode != http.StatusNotFound {
 		t.Fatalf("expected 404 inside jailed workspace, got %d", resp.StatusCode)
 	}
+}
+
+func TestGuestAgentBackgroundServiceLifecycle(t *testing.T) {
+	srv := newTestServer(t)
+
+	// Reserve a free ephemeral port on localhost
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen free port failed: %v", err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	_ = ln.Close()
+
+	// Start a persistent Python HTTP server
+	pyServer := fmt.Sprintf(`
+from http.server import BaseHTTPRequestHandler, HTTPServer
+class H(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.end_headers()
+        self.wfile.write(b"hello-from-service")
+    def log_message(self, *args): pass
+HTTPServer(("127.0.0.1", %d), H).serve_forever()
+`, port)
+
+	body, _ := json.Marshal(StartServiceRequest{
+		Name:     "demo-web",
+		Port:     port,
+		Language: "python",
+		Code:     pyServer,
+	})
+	resp, err := http.Post(srv.URL+"/services", "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatalf("POST /services failed: %v", err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		t.Fatalf("expected 200 OK starting service, got %d: %s", resp.StatusCode, string(raw))
+	}
+	var svcInfo ServiceInfo
+	_ = json.NewDecoder(resp.Body).Decode(&svcInfo)
+	resp.Body.Close()
+
+	if svcInfo.Name != "demo-web" || svcInfo.Port != port || svcInfo.Status != "running" {
+		t.Fatalf("unexpected service info: %+v", svcInfo)
+	}
+
+	// Ensure the server is actually reachable after POST /services returned
+	appResp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/", port))
+	if err != nil {
+		t.Fatalf("could not reach background web server: %v", err)
+	}
+	appBody, _ := io.ReadAll(appResp.Body)
+	appResp.Body.Close()
+	if string(appBody) != "hello-from-service" {
+		t.Fatalf("unexpected service response: %q", string(appBody))
+	}
+
+	// Stop the service cleanly
+	delReq, _ := http.NewRequest(http.MethodDelete, srv.URL+"/services?name=demo-web", nil)
+	delResp, err := http.DefaultClient.Do(delReq)
+	if err != nil || delResp.StatusCode != http.StatusOK {
+		t.Fatalf("DELETE /services failed: resp=%v err=%v", delResp, err)
+	}
+	delResp.Body.Close()
 }

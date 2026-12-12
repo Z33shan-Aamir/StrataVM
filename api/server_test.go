@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -72,6 +74,14 @@ func (m *mockSandboxService) Get(id string) (*sandbox.SandboxInfo, error) {
 		return nil, sandbox.ErrSandboxNotFound
 	}
 	return &info, nil
+}
+
+func (m *mockSandboxService) SandboxIP(id string) (string, error) {
+	info, err := m.Get(id)
+	if err != nil {
+		return "", err
+	}
+	return info.IPAddress, nil
 }
 
 func (m *mockSandboxService) List(tenantID string) []sandbox.SandboxInfo {
@@ -141,6 +151,36 @@ func (m *mockSandboxService) WriteFile(_ context.Context, id string, _ sandbox.W
 func (m *mockSandboxService) DeleteFile(_ context.Context, id, _ string) error {
 	_, err := m.Get(id)
 	return err
+}
+
+func (m *mockSandboxService) StartService(_ context.Context, id string, req sandbox.StartServiceRequest) (*sandbox.ServiceInfo, error) {
+	if _, err := m.Get(id); err != nil {
+		return nil, err
+	}
+	return &sandbox.ServiceInfo{
+		Name:       req.Name,
+		Port:       req.Port,
+		PID:        1234,
+		Status:     "running",
+		PreviewURL: fmt.Sprintf("/preview/%s/%d/", id, req.Port),
+	}, nil
+}
+
+func (m *mockSandboxService) ListServices(_ context.Context, id string) ([]sandbox.ServiceInfo, error) {
+	if _, err := m.Get(id); err != nil {
+		return nil, err
+	}
+	return []sandbox.ServiceInfo{{Name: "webapp", Port: 3000, Status: "running", PreviewURL: fmt.Sprintf("/preview/%s/3000/", id)}}, nil
+}
+
+func (m *mockSandboxService) StopService(_ context.Context, id, _ string) error {
+	_, err := m.Get(id)
+	return err
+}
+
+func (m *mockSandboxService) SubscribeEvents() (<-chan sandbox.EngineEvent, func()) {
+	ch := make(chan sandbox.EngineEvent, 4)
+	return ch, func() {}
 }
 
 func (m *mockSandboxService) Destroy(id string) error {
@@ -215,7 +255,42 @@ func TestFiberServerLifecycleAndImmutableParams(t *testing.T) {
 		t.Fatal("expected AllowInternet=false after toggle")
 	}
 
-	// 4. Delete sandbox and verify 404 afterwards
+	// 4. File download endpoint sets attachment header
+	dlReq := httptest.NewRequest(http.MethodGet, "/api/sandboxes/"+created.ID+"/files/download?path=chart.svg", nil)
+	resp, err = app.Test(dlReq, -1)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /files/download failed: resp=%v err=%v", resp, err)
+	}
+	if !strings.Contains(resp.Header.Get("Content-Disposition"), `filename="chart.svg"`) {
+		t.Fatalf("expected attachment filename header, got %q", resp.Header.Get("Content-Disposition"))
+	}
+	if resp.Header.Get("Content-Type") != "image/svg+xml" {
+		t.Fatalf("expected image/svg+xml content type, got %q", resp.Header.Get("Content-Type"))
+	}
+	dlBody, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if string(dlBody) != "print(42)" {
+		t.Fatalf("unexpected download body: %q", string(dlBody))
+	}
+
+	// 5. Start service & verify preview blocks port 8080 (guest-agent)
+	svcReq := httptest.NewRequest(http.MethodPost, "/api/sandboxes/"+created.ID+"/services",
+		bytes.NewReader([]byte(`{"name":"webapp","port":3000,"language":"python","code":"print(1)"}`)))
+	svcReq.Header.Set("Content-Type", "application/json")
+	resp, err = app.Test(svcReq, -1)
+	if err != nil || resp.StatusCode != http.StatusCreated {
+		t.Fatalf("POST /services failed: resp=%v err=%v", resp, err)
+	}
+	resp.Body.Close()
+
+	blockedPreview := httptest.NewRequest(http.MethodGet, "/preview/"+created.ID+"/8080/", nil)
+	resp, err = app.Test(blockedPreview, -1)
+	if err != nil || resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 blocking guest-agent port 8080, got %v", resp)
+	}
+	resp.Body.Close()
+
+	// 6. Delete sandbox and verify 404 afterwards
 	delReq := httptest.NewRequest(http.MethodDelete, "/api/sandboxes/"+created.ID, nil)
 	resp, err = app.Test(delReq, -1)
 	if err != nil || resp.StatusCode != http.StatusOK {
@@ -230,7 +305,7 @@ func TestFiberServerLifecycleAndImmutableParams(t *testing.T) {
 	}
 	resp.Body.Close()
 
-	// 5. Verify CORS preflight OPTIONS and headers
+	// 7. Verify CORS preflight OPTIONS and headers
 	optReq := httptest.NewRequest(http.MethodOptions, "/api/sandboxes", nil)
 	optReq.Header.Set("Origin", "http://localhost:5173")
 	optReq.Header.Set("Access-Control-Request-Method", "POST")
