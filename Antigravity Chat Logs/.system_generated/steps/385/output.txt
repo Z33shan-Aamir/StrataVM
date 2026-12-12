@@ -1,3 +1,0 @@
-Duration: 1m27s
-A1: (Recommended) Restyle the existing StrataVM SvelteKit Studio in web/ (add Tailwind CSS + Linear/Raycast #09090B tactile dark theme, bento-grid telemetry, floating glass nav, spring micro-interactions — keeps Gemini, WebSockets, Live Preview, & SVG viewer working!)
-A2: (Recommended) StrataVM AI Sandbox Dashboard + Product Hero (live microVM metrics, Gemini Agent, Live Preview, Security Suite)

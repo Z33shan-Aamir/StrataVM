@@ -51,6 +51,7 @@ When an LLM or autonomous coding agent writes and runs arbitrary code—compilin
 - **Autonomous Google Gemini Coding Agent:** Built-in `@google/genai` SSE streaming agent equipped with `execute_code`, `execute_shell`, and `start_web_server` tools—capable of writing, benchmarking, self-debugging, charting SVGs, and deploying live apps inside a microVM.
 - **Real-Time WebSocket Engine Telemetry:** Live `/ws/events` event bus broadcasts VM cold-boot milestones, code execution latencies, background service launches, and live firewall toggles straight to the UI.
 - **Workspace File Browser, SVG Renderer & Downloads:** Inspect `/workspace` artifacts generated inside the guest, preview `.svg` / `.png` / `.jpg` charts safely in-browser, or download files with 1 click.
+- **Google Stitch IDE Workbench:** UI designed in Google Stitch ([StrataVM Studio Design](https://stitch.google.com/projects/1186973661937640362)) and ported to SvelteKit 5 + Tailwind CSS v4.
 
 ---
 

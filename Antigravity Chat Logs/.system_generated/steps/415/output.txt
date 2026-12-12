@@ -1,9 +1,0 @@
-Command exited with code 133.
-
-There were sandbox errors that may or may not be related to the failure. If you think the failure is because of running in the sandbox, you can run the command again with `BypassSandbox` set to true to request explicit user permission.
-
-Command output:
-chrome_crashpad_handler: --database is required
-Try 'chrome_crashpad_handler --help' for more information.
-[32:32:1212/115131.886438:ERROR:third_party/crashpad/crashpad/util/linux/socket.cc:120] recvmsg: Connection reset by peer (104)
-bash: line 1:    32 Trace/breakpoint trap      (core dumped) chromium --headless=new --disable-gpu --no-sandbox --user-data-dir=/tmp/chromium-strata --window-size=1440,1250 --virtual-time-budget=2000 --screenshot=/home/zeeshan/.gemini/antigravity-cli/brain/8ccaa785-1772-41af-826b-cf9c346d4b28/scratch/desktop.png http://127.0.0.1:4173/

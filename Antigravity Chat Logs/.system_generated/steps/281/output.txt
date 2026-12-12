@@ -1,8 +1,0 @@
-Command exited with code 0.
-
-Command output:
-total 0
-drwxr-xr-x 1 zeeshan zeeshan  32 Sep  4 09:30 .
-drwxr-xr-x 1 zeeshan zeeshan  86 Sep  4 10:02 ..
-dr-xr-xr-x 1 zeeshan zeeshan 114 Sep  4 09:30 websocket@v1.3.2
-/home/zeeshan/go/pkg/mod/github.com/gofiber/fiber/v2@v2.52.5/middleware/proxy

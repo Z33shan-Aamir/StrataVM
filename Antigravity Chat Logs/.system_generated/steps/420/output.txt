@@ -1,5 +1,0 @@
-Command exited with code 0.
-
-Command output:
--rw-rw-rw- 1 zeeshan zeeshan 211K Dec 12 11:53 /home/zeeshan/.gemini/antigravity-cli/brain/8ccaa785-1772-41af-826b-cf9c346d4b28/scratch/desktop.png
--rw-rw-rw- 1 zeeshan zeeshan 107K Dec 12 11:54 /home/zeeshan/.gemini/antigravity-cli/brain/8ccaa785-1772-41af-826b-cf9c346d4b28/scratch/mobile.png
