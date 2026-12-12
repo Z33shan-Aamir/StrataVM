@@ -1,5 +1,3 @@
-![Uploading Gemini_Generated_Image_j9qghcj9qghcj9qg.png…]()
-
 # StrataVM — Hardware-Isolated Firecracker MicroVM AI Sandbox
 
 **StrataVM** is a hardware-isolated, polyglot code-execution engine and IDE Studio purpose-built for **AI coding agents**, untrusted code evaluation, and ephemeral web-service hosting.
