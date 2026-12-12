@@ -1,0 +1,26 @@
+FROM python:3.12-alpine
+
+# Full Polyglot Pack: Python 3.12 + Node.js + C/C++20 (gcc/g++) + Go + Bash + curl + CA certs
+RUN apk add --no-cache \
+    bash \
+    curl \
+    ca-certificates \
+    iproute2 \
+    nodejs \
+    npm \
+    gcc \
+    g++ \
+    musl-dev \
+    go
+
+ENV GOPATH=/root/go \
+    GOCACHE=/tmp/go-build \
+    GOMODCACHE=/root/go/pkg/mod \
+    NODE_NO_WARNINGS=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PATH="/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:/bin:/sbin:/root/go/bin"
+
+RUN mkdir -p /workspace /root/go
+
+WORKDIR /workspace

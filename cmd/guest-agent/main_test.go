@@ -176,3 +176,40 @@ HTTPServer(("127.0.0.1", %d), H).serve_forever()
 	}
 	delResp.Body.Close()
 }
+
+func TestGuestAgentPolyglotNodeAndGoExec(t *testing.T) {
+	srv := newTestServer(t)
+
+	// Node.js execution
+	nodeBody, _ := json.Marshal(ExecRequest{
+		Language: "node",
+		Code:     `console.log("node:" + (21 * 2))`,
+	})
+	resp, err := http.Post(srv.URL+"/exec", "application/json", bytes.NewReader(nodeBody))
+	if err != nil {
+		t.Fatalf("POST /exec node failed: %v", err)
+	}
+	var nodeRes ExecResponse
+	_ = json.NewDecoder(resp.Body).Decode(&nodeRes)
+	resp.Body.Close()
+	if nodeRes.ExitCode != 0 || strings.TrimSpace(nodeRes.Stdout) != "node:42" {
+		t.Fatalf("unexpected node exec result: %+v", nodeRes)
+	}
+
+	// Go compiled execution
+	goBody, _ := json.Marshal(ExecRequest{
+		Language:  "go",
+		Code:      "package main\nimport \"fmt\"\nfunc main() { fmt.Println(\"go:ok\") }\n",
+		TimeoutMs: 20000,
+	})
+	resp, err = http.Post(srv.URL+"/exec", "application/json", bytes.NewReader(goBody))
+	if err != nil {
+		t.Fatalf("POST /exec go failed: %v", err)
+	}
+	var goRes ExecResponse
+	_ = json.NewDecoder(resp.Body).Decode(&goRes)
+	resp.Body.Close()
+	if goRes.ExitCode != 0 || strings.TrimSpace(goRes.Stdout) != "go:ok" {
+		t.Fatalf("unexpected go exec result: %+v", goRes)
+	}
+}

@@ -243,16 +243,44 @@ func writeErr(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
 }
 
+func detectRuntimes() []string {
+	var runtimes []string
+	if _, err := exec.LookPath("python3"); err == nil {
+		runtimes = append(runtimes, "python")
+	} else if _, err := exec.LookPath("python"); err == nil {
+		runtimes = append(runtimes, "python")
+	}
+	if _, err := exec.LookPath("node"); err == nil {
+		runtimes = append(runtimes, "node")
+	}
+	if _, err := exec.LookPath("g++"); err == nil {
+		runtimes = append(runtimes, "cpp")
+	}
+	if _, err := exec.LookPath("gcc"); err == nil {
+		runtimes = append(runtimes, "c")
+	}
+	if _, err := exec.LookPath("go"); err == nil {
+		runtimes = append(runtimes, "go")
+	}
+	if _, err := exec.LookPath("bash"); err == nil {
+		runtimes = append(runtimes, "bash")
+	}
+	runtimes = append(runtimes, "sh")
+	return runtimes
+}
+
 func (a *Agent) handleHealth(w http.ResponseWriter, _ *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]string{
+	writeJSON(w, http.StatusOK, map[string]any{
 		"status":    "ok",
 		"workspace": a.workspace,
+		"runtimes":  detectRuntimes(),
 	})
 }
 
-func resolveCommand(req ExecRequest) ([]string, error) {
+func resolveCommand(req ExecRequest) ([]string, func(), error) {
+	noop := func() {}
 	if len(req.Command) > 0 {
-		return req.Command, nil
+		return req.Command, noop, nil
 	}
 	lang := strings.ToLower(strings.TrimSpace(req.Language))
 	if lang == "" {
@@ -266,16 +294,60 @@ func resolveCommand(req ExecRequest) ([]string, error) {
 				pyBin = "python"
 			}
 		}
-		return []string{pyBin, "-u", "-c", req.Code}, nil
+		return []string{pyBin, "-u", "-c", req.Code}, noop, nil
+	case "javascript", "js", "node", "nodejs":
+		return []string{"node", "-e", req.Code}, noop, nil
 	case "sh", "shell":
-		return []string{"/bin/sh", "-c", req.Code}, nil
+		return []string{"/bin/sh", "-c", req.Code}, noop, nil
 	case "bash":
 		if _, err := exec.LookPath("bash"); err == nil {
-			return []string{"bash", "-c", req.Code}, nil
+			return []string{"bash", "-c", req.Code}, noop, nil
 		}
-		return []string{"/bin/sh", "-c", req.Code}, nil
+		return []string{"/bin/sh", "-c", req.Code}, noop, nil
+	case "cpp", "c++":
+		tmpDir, err := os.MkdirTemp("", "strata-cpp-*")
+		if err != nil {
+			return nil, noop, fmt.Errorf("create temp dir for C++: %w", err)
+		}
+		src := filepath.Join(tmpDir, "main.cpp")
+		bin := filepath.Join(tmpDir, "app")
+		if err := os.WriteFile(src, []byte(req.Code), 0644); err != nil {
+			_ = os.RemoveAll(tmpDir)
+			return nil, noop, fmt.Errorf("write C++ source: %w", err)
+		}
+		cleanup := func() { _ = os.RemoveAll(tmpDir) }
+		cmdStr := fmt.Sprintf("g++ -O2 -std=c++20 -o %q %q && exec %q", bin, src, bin)
+		return []string{"/bin/sh", "-c", cmdStr}, cleanup, nil
+	case "c":
+		tmpDir, err := os.MkdirTemp("", "strata-c-*")
+		if err != nil {
+			return nil, noop, fmt.Errorf("create temp dir for C: %w", err)
+		}
+		src := filepath.Join(tmpDir, "main.c")
+		bin := filepath.Join(tmpDir, "app")
+		if err := os.WriteFile(src, []byte(req.Code), 0644); err != nil {
+			_ = os.RemoveAll(tmpDir)
+			return nil, noop, fmt.Errorf("write C source: %w", err)
+		}
+		cleanup := func() { _ = os.RemoveAll(tmpDir) }
+		cmdStr := fmt.Sprintf("gcc -O2 -o %q %q && exec %q", bin, src, bin)
+		return []string{"/bin/sh", "-c", cmdStr}, cleanup, nil
+	case "go", "golang":
+		tmpDir, err := os.MkdirTemp("", "strata-go-*")
+		if err != nil {
+			return nil, noop, fmt.Errorf("create temp dir for Go: %w", err)
+		}
+		src := filepath.Join(tmpDir, "main.go")
+		bin := filepath.Join(tmpDir, "app")
+		if err := os.WriteFile(src, []byte(req.Code), 0644); err != nil {
+			_ = os.RemoveAll(tmpDir)
+			return nil, noop, fmt.Errorf("write Go source: %w", err)
+		}
+		cleanup := func() { _ = os.RemoveAll(tmpDir) }
+		cmdStr := fmt.Sprintf("go build -o %q %q && exec %q", bin, src, bin)
+		return []string{"/bin/sh", "-c", cmdStr}, cleanup, nil
 	default:
-		return nil, fmt.Errorf("unsupported language %q (supported: python, sh, bash)", req.Language)
+		return nil, noop, fmt.Errorf("unsupported language %q (supported: python, node, cpp, c, go, bash, sh)", req.Language)
 	}
 }
 
@@ -291,11 +363,12 @@ func (a *Agent) handleExec(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	argv, err := resolveCommand(req)
+	argv, cleanupCmd, err := resolveCommand(req)
 	if err != nil {
 		writeErr(w, http.StatusBadRequest, err.Error())
 		return
 	}
+	defer cleanupCmd()
 
 	workDir := a.workspace
 	if req.WorkDir != "" {
@@ -579,7 +652,7 @@ func (a *Agent) handleStartService(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	argv, err := resolveCommand(ExecRequest{
+	argv, cleanupCmd, err := resolveCommand(ExecRequest{
 		Language: req.Language,
 		Code:     req.Code,
 		Command:  req.Command,
@@ -593,10 +666,12 @@ func (a *Agent) handleStartService(w http.ResponseWriter, r *http.Request) {
 	if req.WorkDir != "" {
 		workDir, err = a.safePath(req.WorkDir)
 		if err != nil {
+			cleanupCmd()
 			writeErr(w, http.StatusBadRequest, err.Error())
 			return
 		}
 		if err := os.MkdirAll(workDir, 0755); err != nil {
+			cleanupCmd()
 			writeErr(w, http.StatusInternalServerError, err.Error())
 			return
 		}
@@ -607,7 +682,7 @@ func (a *Agent) handleStartService(w http.ResponseWriter, r *http.Request) {
 
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = workDir
-	cmd.Env = append(os.Environ(), "PYTHONUNBUFFERED=1", "PYTHONDONTWRITEBYTECODE=1")
+	cmd.Env = append(os.Environ(), "PYTHONUNBUFFERED=1", "PYTHONDONTWRITEBYTECODE=1", "NODE_NO_WARNINGS=1")
 	if req.Port > 0 {
 		cmd.Env = append(cmd.Env, fmt.Sprintf("PORT=%d", req.Port))
 	}
@@ -623,6 +698,7 @@ func (a *Agent) handleStartService(w http.ResponseWriter, r *http.Request) {
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 
 	if err := cmd.Start(); err != nil {
+		cleanupCmd()
 		writeErr(w, http.StatusInternalServerError, fmt.Sprintf("failed to start service: %v", err))
 		return
 	}
@@ -642,6 +718,7 @@ func (a *Agent) handleStartService(w http.ResponseWriter, r *http.Request) {
 	a.svcMu.Unlock()
 
 	go func() {
+		defer cleanupCmd()
 		waitErr := cmd.Wait()
 		code := 0
 		if waitErr != nil {
@@ -659,9 +736,14 @@ func (a *Agent) handleStartService(w http.ResponseWriter, r *http.Request) {
 		close(svc.doneCh)
 	}()
 
-	// Wait briefly for port readiness or fast-fail crash detection.
+	// Wait for port readiness or fast-fail crash detection (allow extra compile time for Go/C++).
 	if req.Port > 0 {
-		deadline := time.Now().Add(3500 * time.Millisecond)
+		waitDur := 4 * time.Second
+		langLower := strings.ToLower(strings.TrimSpace(req.Language))
+		if langLower == "go" || langLower == "golang" || langLower == "cpp" || langLower == "c++" || langLower == "c" {
+			waitDur = 15 * time.Second
+		}
+		deadline := time.Now().Add(waitDur)
 		addr := fmt.Sprintf("127.0.0.1:%d", req.Port)
 		for time.Now().Before(deadline) {
 			select {

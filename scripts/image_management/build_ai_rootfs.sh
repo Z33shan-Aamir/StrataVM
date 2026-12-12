@@ -1,13 +1,15 @@
 #!/bin/bash
 set -euo pipefail
 
-# Builds the base ext4 rootfs image for StrataVM AI Sandboxes using python:3.12-alpine
-# and injects the compiled static guest-agent binary as PID 1's execution daemon.
+# Builds the polyglot base ext4 rootfs image for StrataVM AI Sandboxes
+# (Python 3.12 + Node.js + C/C++20 + Go + Bash/curl) and injects the
+# static guest-agent binary as PID 1's execution & service daemon.
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd "${SCRIPT_DIR}/../.." && pwd)"
 OUTPUT_FILE="${1:-${ROOT_DIR}/data/base-rootfs.ext4}"
-SIZE_MB="${2:-400}"
-DOCKER_IMAGE="${DOCKER_IMAGE:-python:3.12-alpine}"
+SIZE_MB="${2:-1100}"
+DOCKER_IMAGE="${DOCKER_IMAGE:-strata-polyglot:latest}"
 AGENT_BIN="${ROOT_DIR}/bin/guest-agent"
 
 if ! [[ "$SIZE_MB" =~ ^[1-9][0-9]*$ ]]; then
@@ -38,7 +40,7 @@ trap cleanup EXIT
 
 mkdir -p "$(dirname "$OUTPUT_FILE")" "${ROOT_DIR}/bin"
 
-# Build guest-agent if not already pre-built or if Go is available.
+# Build guest-agent if Go is available; otherwise reuse pre-built ./bin/guest-agent.
 GO_BIN="$(command -v go || true)"
 if [ -z "$GO_BIN" ] && [ -n "${SUDO_USER:-}" ]; then
     GO_BIN="$(sudo -u "$SUDO_USER" sh -lc 'command -v go' 2>/dev/null || true)"
@@ -57,8 +59,10 @@ elif [ ! -x "$AGENT_BIN" ]; then
     exit 1
 fi
 
-echo ">> Step 2: Ensuring Docker image '${DOCKER_IMAGE}' is available..."
-if ! docker image inspect "$DOCKER_IMAGE" >/dev/null 2>&1; then
+echo ">> Step 2: Building/verifying polyglot Docker image '${DOCKER_IMAGE}'..."
+if [ "$DOCKER_IMAGE" = "strata-polyglot:latest" ]; then
+    docker build -t "$DOCKER_IMAGE" -f "${SCRIPT_DIR}/Dockerfile.sandbox" "$SCRIPT_DIR"
+elif ! docker image inspect "$DOCKER_IMAGE" >/dev/null 2>&1; then
     docker pull "$DOCKER_IMAGE"
 fi
 
@@ -84,7 +88,8 @@ mkdir -p \
     "$MOUNT_DIR/sys" \
     "$MOUNT_DIR/dev" \
     "$MOUNT_DIR/tmp" \
-    "$MOUNT_DIR/workspace"
+    "$MOUNT_DIR/workspace" \
+    "$MOUNT_DIR/root/go"
 
 # Configure public DNS resolvers (replacing host systemd-resolved 127.0.0.53 stub)
 rm -f "$MOUNT_DIR/etc/resolv.conf"
@@ -101,9 +106,10 @@ cat << 'EOF' > "$MOUNT_DIR/sbin/init"
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 mount -t devtmpfs devtmpfs /dev 2>/dev/null || true
-mkdir -p /dev/pts /dev/shm /tmp /workspace
+mkdir -p /dev/pts /dev/shm /tmp /workspace /tmp/go-build
 mount -t devpts devpts /dev/pts 2>/dev/null || true
 mount -t tmpfs tmpfs /tmp 2>/dev/null || true
+mkdir -p /tmp/go-build
 chmod 1777 /tmp
 
 hostname strata-sandbox 2>/dev/null || true
@@ -116,13 +122,17 @@ elif command -v ifconfig >/dev/null 2>&1; then
     ifconfig eth0 up 2>/dev/null || true
 fi
 
-export PATH="/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:/bin:/sbin"
+export PATH="/usr/local/bin:/usr/local/sbin:/usr/bin:/usr/sbin:/bin:/sbin:/root/go/bin"
 export HOME="/root"
+export GOPATH="/root/go"
+export GOCACHE="/tmp/go-build"
+export GOMODCACHE="/root/go/pkg/mod"
+export NODE_NO_WARNINGS=1
 export PYTHONDONTWRITEBYTECODE=1
 export PYTHONUNBUFFERED=1
 
-# Guardrail against fork bombs inside the guest
-ulimit -u 256 2>/dev/null || true
+# Guardrail against fork bombs inside the guest (high enough for gcc/go/node threads)
+ulimit -u 512 2>/dev/null || true
 
 cd /workspace
 exec /usr/local/bin/guest-agent -addr 0.0.0.0:8080 -workspace /workspace
@@ -140,4 +150,4 @@ if [ -n "${SUDO_USER:-}" ]; then
 fi
 chmod 644 "$OUTPUT_FILE"
 
-echo ">> Success! AI Sandbox base rootfs created at: ${OUTPUT_FILE}"
+echo ">> Success! Polyglot AI Sandbox base rootfs created at: ${OUTPUT_FILE}"

@@ -99,22 +99,22 @@ func init() {
 
 	sandboxCreateCmd.Flags().StringVar(&tenant, "tenant", "default", "Logical tenant ID (any length, e.g. Firebase UID)")
 	sandboxCreateCmd.Flags().Int64Var(&cpus, "cpus", 1, "vCPU count (1, 2, or 4)")
-	sandboxCreateCmd.Flags().Int64Var(&mem, "mem", 256, "Memory in MiB (128-2048)")
+	sandboxCreateCmd.Flags().Int64Var(&mem, "mem", 512, "Memory in MiB (128-2048)")
 	sandboxCreateCmd.Flags().IntVar(&ttlSec, "ttl", 600, "Idle TTL in seconds")
 	sandboxCreateCmd.Flags().BoolVar(&noInternet, "no-internet", false, "Air-gap this sandbox from outbound internet")
 
 	sandboxListCmd.Flags().StringVar(&tenant, "tenant", "", "Filter by logical tenant ID")
 
-	sandboxExecCmd.Flags().StringVarP(&lang, "lang", "l", "python", "Language (python, sh, bash)")
+	sandboxExecCmd.Flags().StringVarP(&lang, "lang", "l", "python", "Language (python, node, cpp, c, go, bash, sh)")
 	sandboxExecCmd.Flags().StringVarP(&code, "code", "c", "", "Code snippet to execute")
 	sandboxExecCmd.Flags().IntVar(&timeoutMs, "timeout", 15000, "Execution timeout in milliseconds")
 	_ = sandboxExecCmd.MarkFlagRequired("code")
 
 	sandboxRunCmd.Flags().StringVar(&tenant, "tenant", "default", "Logical tenant ID")
-	sandboxRunCmd.Flags().StringVarP(&lang, "lang", "l", "python", "Language (python, sh, bash)")
+	sandboxRunCmd.Flags().StringVarP(&lang, "lang", "l", "python", "Language (python, node, cpp, c, go, bash, sh)")
 	sandboxRunCmd.Flags().StringVarP(&code, "code", "c", "", "Code snippet to execute")
 	sandboxRunCmd.Flags().Int64Var(&cpus, "cpus", 1, "vCPU count")
-	sandboxRunCmd.Flags().Int64Var(&mem, "mem", 256, "Memory in MiB")
+	sandboxRunCmd.Flags().Int64Var(&mem, "mem", 512, "Memory in MiB")
 	sandboxRunCmd.Flags().IntVar(&timeoutMs, "timeout", 15000, "Execution timeout in milliseconds")
 	sandboxRunCmd.Flags().BoolVar(&noInternet, "no-internet", false, "Air-gap this ephemeral sandbox")
 	_ = sandboxRunCmd.MarkFlagRequired("code")

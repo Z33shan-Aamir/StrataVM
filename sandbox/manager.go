@@ -530,7 +530,7 @@ func (m *Manager) Create(ctx context.Context, req CreateRequest) (*SandboxInfo, 
 
 	memMB := req.MemoryMB
 	if memMB <= 0 {
-		memMB = 256
+		memMB = 512
 	}
 	if memMB < 128 {
 		memMB = 128

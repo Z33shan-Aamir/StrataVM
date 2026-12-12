@@ -10,26 +10,30 @@ import {
 	type ServiceInfo
 } from '$lib/strata';
 
-const executePythonDecl: FunctionDeclaration = {
-	name: 'execute_python',
+const executeCodeDecl: FunctionDeclaration = {
+	name: 'execute_code',
 	description:
-		'Execute a short-lived Python 3 script inside the isolated StrataVM Firecracker microVM (/workspace). Files saved in /workspace persist across calls. Do NOT use this for long-running web servers (use start_web_server instead).',
+		'Compile and/or execute a short-lived code snippet inside the isolated StrataVM Firecracker microVM (/workspace). Supports polyglot runtimes: "python" (Python 3.12), "node" (Node.js JavaScript), "cpp" (C++20 via g++ -O2), "c" (gcc -O2), "go" (Go compiled), "bash", and "sh". Files saved in /workspace persist across calls. Do NOT use this for long-running web servers (use start_web_server instead).',
 	parameters: {
 		type: Type.OBJECT,
 		properties: {
+			language: {
+				type: Type.STRING,
+				description: 'Runtime language: "python", "node", "cpp", "c", "go", "bash", or "sh"'
+			},
 			code: {
 				type: Type.STRING,
-				description: 'Complete Python 3 source code to run'
+				description: 'Complete source code to compile and execute'
 			}
 		},
-		required: ['code']
+		required: ['language', 'code']
 	}
 };
 
 const executeShellDecl: FunctionDeclaration = {
 	name: 'execute_shell',
 	description:
-		'Execute a short-lived POSIX shell command (/bin/sh) inside /workspace (e.g., pip install, inspect files, run tests).',
+		'Execute a short-lived Bash/POSIX shell command inside /workspace (e.g., pip install, npm install, inspect files, run tests).',
 	parameters: {
 		type: Type.OBJECT,
 		properties: {
@@ -45,7 +49,7 @@ const executeShellDecl: FunctionDeclaration = {
 const startWebServerDecl: FunctionDeclaration = {
 	name: 'start_web_server',
 	description:
-		'Start a persistent background web server inside the Firecracker microVM so the user can open and interact with it via a live preview URL. The server MUST bind to host 0.0.0.0 (NOT 127.0.0.1) on the requested port (e.g., 3000; never 8080). Use relative URLs (like "./api/items" instead of "/api/items") in HTML/JS fetch calls so reverse proxy previews work cleanly.',
+		'Start a persistent background web server inside the Firecracker microVM so the user can open and interact with it via a live preview URL. Supports "python", "node", "go", "cpp", or "sh". The server MUST bind to host 0.0.0.0 (NOT 127.0.0.1) on the requested port (e.g., 3000; never 8080). Use relative URLs (like "./api/items" instead of "/api/items") in HTML/JS fetch calls so reverse proxy previews work cleanly.',
 	parameters: {
 		type: Type.OBJECT,
 		properties: {
@@ -59,7 +63,7 @@ const startWebServerDecl: FunctionDeclaration = {
 			},
 			language: {
 				type: Type.STRING,
-				description: '"python" or "sh"'
+				description: '"python", "node", "go", "cpp", or "sh"'
 			},
 			code: {
 				type: Type.STRING,
@@ -146,7 +150,7 @@ export const POST: RequestHandler = async ({ request }) => {
 						{
 							tenant_id: tenantId,
 							cpu: 1,
-							memory_mb: 256,
+							memory_mb: 512,
 							ttl_sec: 600,
 							allow_internet: body.allowInternet ?? true
 						},
@@ -166,12 +170,12 @@ export const POST: RequestHandler = async ({ request }) => {
 				let lastCallSig = '';
 
 				const systemInstruction = [
-					'You are an autonomous AI software & data engineer running inside StrataVM — a hardware-isolated Firecracker microVM.',
-					'Always verify calculations, data processing, algorithms, or system tasks by executing code with execute_python or execute_shell inside /workspace.',
-					'When asked to build and run a live web app, dashboard, or HTTP server, use start_web_server (binding to 0.0.0.0 on port 3000, using relative fetch URLs like "./api/..." so the reverse proxy works cleanly).',
+					'You are an autonomous polyglot AI software & systems engineer running inside StrataVM — a hardware-isolated Firecracker microVM with Python 3.12, Node.js, C/C++20 (g++), Go, and Bash pre-installed.',
+					'Always verify calculations, benchmarks, algorithms, or system tasks by actually executing code with execute_code (choosing the best language: python, node, cpp, c, go, or bash) or execute_shell inside /workspace.',
+					'When asked to build and run a live web app, dashboard, or HTTP server, use start_web_server (in python, node, or go; binding to 0.0.0.0 on port 3000, using relative fetch URLs like "./api/..." so the reverse proxy works cleanly).',
 					'Be concise and efficient with tool calls: combine related steps into a single script when possible, do NOT repeat identical tool calls, and once your script or start_web_server succeeds with exit_code 0, immediately provide your final summary to the user without unnecessary extra checks.',
 					'If a command fails with a non-zero exit_code, inspect stderr, fix your code, and re-run it before answering.',
-					'Save useful output artifacts (JSON, CSV, SVG charts, HTML, Python scripts) inside /workspace so the user can view and download them.'
+					'Save useful output artifacts (JSON, CSV, SVG charts, HTML, source files) inside /workspace so the user can view and download them.'
 				].join(' ');
 
 				for (let turn = 0; turn < maxTurns; turn++) {
@@ -186,7 +190,7 @@ export const POST: RequestHandler = async ({ request }) => {
 						config: {
 							systemInstruction,
 							tools: [
-								{ functionDeclarations: [executePythonDecl, executeShellDecl, startWebServerDecl] }
+								{ functionDeclarations: [executeCodeDecl, executeShellDecl, startWebServerDecl] }
 							],
 							temperature: 0.2
 						}
@@ -223,6 +227,7 @@ export const POST: RequestHandler = async ({ request }) => {
 							send('tool_start', {
 								index: currentIdx,
 								tool: 'start_web_server',
+								language: lang,
 								input: code,
 								port,
 								serviceName: svcName
@@ -283,25 +288,32 @@ export const POST: RequestHandler = async ({ request }) => {
 							continue;
 						}
 
-						const toolName: 'execute_python' | 'execute_shell' =
-							call.name === 'execute_shell' ? 'execute_shell' : 'execute_python';
-						const lang = toolName === 'execute_shell' ? 'sh' : 'python';
-						const snippet = String(toolName === 'execute_shell' ? args.command || '' : args.code || '');
+						const isShell = call.name === 'execute_shell';
+						const toolName: 'execute_code' | 'execute_shell' = isShell
+							? 'execute_shell'
+							: 'execute_code';
+						const lang = isShell
+							? 'bash'
+							: String(args.language || 'python')
+									.trim()
+									.toLowerCase() || 'python';
+						const snippet = String(isShell ? args.command || '' : args.code || '');
 
 						send('tool_start', {
 							index: currentIdx,
 							tool: toolName,
+							language: lang,
 							input: snippet
 						});
 						send('status', {
-							message: `Running ${toolName} inside ${sandbox.id} (${sandbox.ip_address})...`
+							message: `Running ${lang} inside ${sandbox.id} (${sandbox.ip_address})...`
 						});
 
 						let execRes: ExecResult;
 						try {
 							execRes = await strataApi.exec(
 								sandbox.id,
-								{ language: lang, code: snippet, timeout_ms: 30000 },
+								{ language: lang, code: snippet, timeout_ms: 45000 },
 								strataUrl
 							);
 						} catch (execErr) {

@@ -1,139 +1,215 @@
 @import "tailwindcss";
 
 @theme {
-	--font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-	--font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+	/* Stitch Brand & Material Dark Color Tokens */
+	--color-brand-amber: #f59e0b;
+	--color-status-ok: #10b981;
+	--color-status-warn: #f59e0b;
 
-	--color-obsidian: #09090b;
-	--color-surface: #121215;
-	--color-surface-hover: #17171c;
-	--color-surface-elevated: #1c1c22;
+	--color-dark-primary: #9ee939;
+	--color-dark-on-primary: #1f3700;
+	--color-dark-primary-container: #84cc16;
+	--color-dark-on-primary-container: #315200;
 
-	--ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+	--color-dark-secondary: #abd377;
+	--color-dark-on-secondary: #1f3700;
+	--color-dark-secondary-container: #315201;
+	--color-dark-on-secondary-container: #9dc56b;
+
+	--color-dark-tertiary: #a1dbff;
+	--color-dark-on-tertiary: #00354a;
+	--color-dark-tertiary-container: #45c4ff;
+	--color-dark-on-tertiary-container: #004f6c;
+
+	--color-dark-error: #ffb4ab;
+	--color-dark-on-error: #690005;
+	--color-dark-error-container: #93000a;
+	--color-dark-on-error-container: #ffdad6;
+
+	--color-dark-background: #121317;
+	--color-dark-on-background: #e3e2e7;
+	--color-dark-surface: #121317;
+	--color-dark-surface-dim: #121317;
+	--color-dark-surface-bright: #38393d;
+	--color-dark-surface-container-lowest: #0d0e12;
+	--color-dark-surface-container-low: #1a1b20;
+	--color-dark-surface-container: #1f1f24;
+	--color-dark-surface-container-high: #292a2e;
+	--color-dark-surface-container-highest: #343439;
+	--color-dark-on-surface: #e3e2e7;
+	--color-dark-surface-variant: #424936;
+	--color-dark-on-surface-variant: #c1cab0;
+	--color-dark-outline: #8b947d;
+	--color-dark-outline-variant: #424936;
+	--color-dark-inverse-surface: #e3e2e7;
+	--color-dark-inverse-on-surface: #2f3035;
+	--color-dark-inverse-primary: #416900;
+
+	/* Stitch Border Radii */
+	--radius-sm: 4px;
+	--radius: 6px;
+	--radius-md: 8px;
+	--radius-lg: 12px;
+	--radius-full: 9999px;
+
+	/* Stitch Spacing Gutters */
+	--spacing-gutter-xs: 4px;
+	--spacing-gutter-sm: 8px;
+	--spacing-gutter-md: 12px;
+	--spacing-gutter-lg: 16px;
+	--spacing-gutter-xl: 24px;
+	--spacing-section: 32px;
+	--spacing-page-margin: 20px;
+
+	/* Stitch Font Families */
+	--font-display: "Space Grotesk", sans-serif;
+	--font-headline: "Space Grotesk", sans-serif;
+	--font-title: "Geist", sans-serif;
+	--font-body: "Geist", sans-serif;
+	--font-label: "Geist", sans-serif;
+	--font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+	/* Stitch Motion Tokens */
+	--ease-state-change: ease-out;
+	--ease-surface-enter: cubic-bezier(0.2, 0, 0, 1);
+	--ease-surface-exit: cubic-bezier(0.3, 0, 1, 1);
+}
+
+/* Exact Stitch Typography Utilities */
+@utility text-display-lg {
+	font-size: 36px;
+	line-height: 42px;
+	letter-spacing: -0.75px;
+	font-weight: 700;
+}
+
+@utility text-headline-lg {
+	font-size: 24px;
+	line-height: 30px;
+	letter-spacing: -0.4px;
+	font-weight: 600;
+}
+
+@utility text-headline-md {
+	font-size: 18px;
+	line-height: 24px;
+	letter-spacing: -0.25px;
+	font-weight: 600;
+}
+
+@utility text-title-md {
+	font-size: 15px;
+	line-height: 20px;
+	letter-spacing: -0.1px;
+	font-weight: 600;
+}
+
+@utility text-body-md {
+	font-size: 13px;
+	line-height: 20px;
+	letter-spacing: 0px;
+	font-weight: 400;
+}
+
+@utility text-body-sm {
+	font-size: 12px;
+	line-height: 16px;
+	letter-spacing: 0px;
+	font-weight: 400;
+}
+
+@utility text-label-lg {
+	font-size: 13px;
+	line-height: 18px;
+	letter-spacing: 0px;
+	font-weight: 500;
+}
+
+@utility text-label-sm {
+	font-size: 11px;
+	line-height: 14px;
+	letter-spacing: 0.4px;
+	font-weight: 600;
+}
+
+@utility text-mono-md {
+	font-size: 13px;
+	line-height: 20px;
+	letter-spacing: 0px;
+	font-weight: 400;
+}
+
+@utility text-mono-sm {
+	font-size: 11px;
+	line-height: 16px;
+	letter-spacing: 0.2px;
+	font-weight: 500;
+}
+
+@utility duration-state-change {
+	transition-duration: 100ms;
+}
+
+@utility duration-surface-enter {
+	transition-duration: 180ms;
 }
 
 @layer base {
 	html {
-		scroll-behavior: smooth;
 		color-scheme: dark;
+		scroll-behavior: smooth;
 	}
 
 	body {
-		background-color: #09090b;
-		color: #f4f4f5;
-		font-family: var(--font-sans);
-		overflow-x: hidden;
+		background-color: #0d0e12;
+		color: #e3e2e7;
+		font-family: var(--font-body);
 	}
 
-	code,
-	pre,
-	.font-mono {
-		font-family: var(--font-mono);
-		font-variant-numeric: tabular-nums;
+	select.stitch-select {
+		appearance: none;
+		background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3E%3Cpath stroke='%23C1CAB0' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='M6 8l4 4 4-4'/%3E%3C/svg%3E");
+		background-position: right 0.5rem center;
+		background-repeat: no-repeat;
+		background-size: 1.15em 1.15em;
+		padding-right: 2rem;
 	}
 
-	/* Subtle dark scrollbars */
+	.material-symbols-outlined {
+		display: inline-block;
+		width: 1em;
+		height: 1em;
+		line-height: 1 !important;
+		box-sizing: content-box;
+		overflow: hidden;
+		white-space: nowrap;
+		direction: ltr;
+		vertical-align: middle;
+		user-select: none;
+	}
+
 	::-webkit-scrollbar {
 		width: 6px;
 		height: 6px;
 	}
 	::-webkit-scrollbar-track {
-		background: transparent;
+		background: #0d0e12;
 	}
 	::-webkit-scrollbar-thumb {
-		background: rgba(255, 255, 255, 0.12);
+		background: #343439;
 		border-radius: 9999px;
 	}
 	::-webkit-scrollbar-thumb:hover {
-		background: rgba(255, 255, 255, 0.22);
+		background: #424936;
 	}
 }
 
-/* Tactile Linear/Raycast surface & motion primitives */
-.bento-card {
-	background: linear-gradient(180deg, rgba(24, 24, 28, 0.72) 0%, rgba(18, 18, 21, 0.94) 100%);
-	border: 1px solid rgba(255, 255, 255, 0.08);
-	box-shadow:
-		inset 0 1px 0 rgba(255, 255, 255, 0.05),
-		0 8px 30px rgba(0, 0, 0, 0.32);
-	transition:
-		transform 260ms var(--ease-spring),
-		border-color 220ms ease,
-		box-shadow 260ms var(--ease-spring),
-		background-color 220ms ease;
-}
-
-.bento-card-interactive:hover {
-	transform: translateY(-2px);
-	border-color: rgba(255, 255, 255, 0.16);
-	box-shadow:
-		inset 0 1px 0 rgba(255, 255, 255, 0.09),
-		0 14px 36px rgba(0, 0, 0, 0.45);
-}
-
-.tactile-btn {
-	transition:
-		transform 180ms var(--ease-spring),
-		background-color 180ms ease,
-		border-color 180ms ease,
-		box-shadow 200ms ease,
-		opacity 180ms ease;
-}
-
-.tactile-btn:hover:not(:disabled) {
-	transform: translateY(-1px);
-}
-
-.tactile-btn:active:not(:disabled) {
-	transform: scale(0.98);
-}
-
-.glass-nav {
-	background: rgba(12, 12, 15, 0.76);
-	backdrop-filter: blur(18px) saturate(140%);
-	-webkit-backdrop-filter: blur(18px) saturate(140%);
-	border: 1px solid rgba(255, 255, 255, 0.09);
-	box-shadow:
-		inset 0 1px 0 rgba(255, 255, 255, 0.06),
-		0 12px 40px rgba(0, 0, 0, 0.55);
-}
-
-@keyframes staggerIn {
-	from {
-		opacity: 0;
-		transform: translateY(12px) scale(0.99);
-	}
-	to {
-		opacity: 1;
-		transform: translateY(0) scale(1);
-	}
-}
-
-.stagger-in {
-	animation: staggerIn 520ms var(--ease-spring) both;
-	animation-delay: var(--delay, 0ms);
-}
-
-@keyframes pulseRing {
-	0%,
-	100% {
-		box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.45);
-	}
-	50% {
-		box-shadow: 0 0 0 6px rgba(52, 211, 153, 0);
-	}
-}
-
-.live-dot {
-	animation: pulseRing 2.2s infinite;
-}
-
-@keyframes spinSlow {
+@keyframes spinFast {
 	to {
 		transform: rotate(360deg);
 	}
 }
 
 .spin-ring {
-	animation: spinSlow 0.75s linear infinite;
+	animation: spinFast 0.75s linear infinite;
 }
