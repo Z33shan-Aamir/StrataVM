@@ -213,3 +213,51 @@ func TestGuestAgentPolyglotNodeAndGoExec(t *testing.T) {
 		t.Fatalf("unexpected go exec result: %+v", goRes)
 	}
 }
+
+func TestLoopbackProxy(t *testing.T) {
+	agentSrv := newTestServer(t)
+	defer agentSrv.Close()
+
+	// Spin up a loopback-only HTTP server on 127.0.0.1:<ephemeral>
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("listen loopback: %v", err)
+	}
+	port := ln.Addr().(*net.TCPAddr).Port
+	localSrv := &http.Server{
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("X-Frame-Options", "DENY")
+			w.Header().Set("Content-Type", "text/plain")
+			_, _ = fmt.Fprintf(w, "path=%s q=%s", r.URL.Path, r.URL.RawQuery)
+		}),
+	}
+	go func() { _ = localSrv.Serve(ln) }()
+	defer localSrv.Close()
+
+	// Blocked guest-agent port 8080 must return 400
+	resp8080, err := http.Get(agentSrv.URL + "/proxy/8080/")
+	if err != nil {
+		t.Fatalf("proxy 8080 request failed: %v", err)
+	}
+	resp8080.Body.Close()
+	if resp8080.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for blocked port 8080, got %d", resp8080.StatusCode)
+	}
+
+	// Valid loopback server proxy must succeed and strip X-Frame-Options
+	resp, err := http.Get(fmt.Sprintf("%s/proxy/%d/api/info?v=1", agentSrv.URL, port))
+	if err != nil {
+		t.Fatalf("proxy request failed: %v", err)
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", resp.StatusCode, string(body))
+	}
+	if string(body) != "path=/api/info q=v=1" {
+		t.Fatalf("unexpected proxied body: %q", string(body))
+	}
+	if resp.Header.Get("X-Frame-Options") != "" {
+		t.Fatalf("expected X-Frame-Options stripped, got %q", resp.Header.Get("X-Frame-Options"))
+	}
+}

@@ -11,10 +11,13 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -189,6 +192,7 @@ func (a *Agent) Handler() http.Handler {
 	mux.HandleFunc("GET /services", a.handleListServices)
 	mux.HandleFunc("POST /services", a.handleStartService)
 	mux.HandleFunc("DELETE /services", a.handleStopService)
+	mux.HandleFunc("/proxy/", a.handleProxy)
 	return mux
 }
 
@@ -738,13 +742,15 @@ func (a *Agent) handleStartService(w http.ResponseWriter, r *http.Request) {
 
 	// Wait for port readiness or fast-fail crash detection (allow extra compile time for Go/C++).
 	if req.Port > 0 {
-		waitDur := 4 * time.Second
+		waitDur := 8 * time.Second
 		langLower := strings.ToLower(strings.TrimSpace(req.Language))
 		if langLower == "go" || langLower == "golang" || langLower == "cpp" || langLower == "c++" || langLower == "c" {
 			waitDur = 15 * time.Second
 		}
 		deadline := time.Now().Add(waitDur)
-		addr := fmt.Sprintf("127.0.0.1:%d", req.Port)
+		v4Addr := fmt.Sprintf("127.0.0.1:%d", req.Port)
+		v6Addr := fmt.Sprintf("[::1]:%d", req.Port)
+		ready := false
 		for time.Now().Before(deadline) {
 			select {
 			case <-svc.doneCh:
@@ -753,12 +759,28 @@ func (a *Agent) handleStartService(w http.ResponseWriter, r *http.Request) {
 				return
 			default:
 			}
-			conn, dialErr := net.DialTimeout("tcp", addr, 100*time.Millisecond)
-			if dialErr == nil {
-				_ = conn.Close()
+			for _, addr := range []string{v4Addr, v6Addr} {
+				conn, dialErr := net.DialTimeout("tcp", addr, 100*time.Millisecond)
+				if dialErr == nil {
+					_ = conn.Close()
+					ready = true
+					break
+				}
+			}
+			if ready {
 				break
 			}
 			time.Sleep(50 * time.Millisecond)
+		}
+		if !ready {
+			snap := svc.snapshot()
+			a.stopServiceByName(name)
+			logOut := strings.TrimSpace(snap.Logs)
+			if logOut == "" {
+				logOut = "(no stdout/stderr output captured)"
+			}
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("service %q did not open port %d within %s: %s", name, req.Port, waitDur, logOut))
+			return
 		}
 	} else {
 		select {
@@ -798,6 +820,63 @@ func (a *Agent) handleStopService(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"stopped": name})
+}
+
+// handleProxy forwards /proxy/<port>/<subpath> to local guest services bound to
+// 127.0.0.1, ::1, or 0.0.0.0 so host previews work even when a server binds only
+// to localhost instead of 0.0.0.0.
+func (a *Agent) handleProxy(w http.ResponseWriter, r *http.Request) {
+	trimmed := strings.TrimPrefix(r.URL.Path, "/proxy/")
+	parts := strings.SplitN(trimmed, "/", 2)
+	port, err := strconv.Atoi(parts[0])
+	if err != nil || port < 1024 || port > 65535 || port == 8080 {
+		writeErr(w, http.StatusBadRequest, "proxy port must be between 1024 and 65535 (excluding 8080)")
+		return
+	}
+
+	subPath := "/"
+	if len(parts) == 2 && parts[1] != "" {
+		subPath = "/" + parts[1]
+	}
+
+	target := &url.URL{
+		Scheme: "http",
+		Host:   fmt.Sprintf("127.0.0.1:%d", port),
+	}
+
+	dialer := &net.Dialer{Timeout: 2 * time.Second}
+	rp := &httputil.ReverseProxy{
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.SetURL(target)
+			pr.Out.URL.Path = subPath
+			pr.Out.URL.RawPath = ""
+			pr.Out.URL.RawQuery = r.URL.RawQuery
+			pr.Out.Host = target.Host
+		},
+		Transport: &http.Transport{
+			DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+				conn, err4 := dialer.DialContext(ctx, "tcp4", fmt.Sprintf("127.0.0.1:%d", port))
+				if err4 == nil {
+					return conn, nil
+				}
+				conn6, err6 := dialer.DialContext(ctx, "tcp6", fmt.Sprintf("[::1]:%d", port))
+				if err6 == nil {
+					return conn6, nil
+				}
+				return nil, err4
+			},
+			ResponseHeaderTimeout: 30 * time.Second,
+		},
+		ModifyResponse: func(resp *http.Response) error {
+			resp.Header.Del("X-Frame-Options")
+			return nil
+		},
+		ErrorHandler: func(rw http.ResponseWriter, _ *http.Request, proxyErr error) {
+			writeErr(rw, http.StatusBadGateway, fmt.Sprintf("guest loopback proxy to port %d failed: %v", port, proxyErr))
+		},
+	}
+
+	rp.ServeHTTP(w, r)
 }
 
 func main() {

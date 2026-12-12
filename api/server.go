@@ -370,16 +370,22 @@ func (s *Server) registerRoutes() {
 			return respondError(c, err)
 		}
 
-		subPath := c.Params("*")
-		targetURL := fmt.Sprintf("http://%s:%d/%s", ip, port, strings.TrimPrefix(subPath, "/"))
+		subPath := strings.TrimPrefix(c.Params("*"), "/")
+		querySuffix := ""
 		if qs := string(c.Request().URI().QueryString()); qs != "" {
-			targetURL += "?" + qs
+			querySuffix = "?" + qs
 		}
 
-		if err := proxy.Do(c, targetURL); err != nil {
-			return c.Status(fiber.StatusBadGateway).JSON(fiber.Map{
-				"error": fmt.Sprintf("could not reach web server inside %s on port %d: %v", id, port, err),
-			})
+		directURL := fmt.Sprintf("http://%s:%d/%s%s", ip, port, subPath, querySuffix)
+		if err := proxy.Do(c, directURL); err != nil {
+			// Fallback through in-guest loopback proxy (:8080/proxy/:port/*) so servers
+			// bound to 127.0.0.1 / localhost / ::1 still render cleanly in previews.
+			fallbackURL := fmt.Sprintf("http://%s:8080/proxy/%d/%s%s", ip, port, subPath, querySuffix)
+			if fbErr := proxy.Do(c, fallbackURL); fbErr != nil {
+				return c.Status(fiber.StatusBadGateway).JSON(fiber.Map{
+					"error": fmt.Sprintf("could not reach web server inside %s on port %d: %v (loopback fallback: %v)", id, port, err, fbErr),
+				})
+			}
 		}
 		// Allow embedding previewed sandbox web apps in the Studio iframe
 		c.Response().Header.Del("X-Frame-Options")
