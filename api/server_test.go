@@ -178,6 +178,21 @@ func (m *mockSandboxService) StopService(_ context.Context, id, _ string) error 
 	return err
 }
 
+func (m *mockSandboxService) ExportWorkspace(_ context.Context, id string) ([]byte, error) {
+	if _, err := m.Get(id); err != nil {
+		return nil, err
+	}
+	return []byte("fake-tar-gz"), nil
+}
+
+func (m *mockSandboxService) ImportWorkspace(_ context.Context, id string, r io.Reader) (*sandbox.ImportResult, error) {
+	if _, err := m.Get(id); err != nil {
+		return nil, err
+	}
+	b, _ := io.ReadAll(r)
+	return &sandbox.ImportResult{ImportedFiles: 2, Bytes: int64(len(b))}, nil
+}
+
 func (m *mockSandboxService) SubscribeEvents() (<-chan sandbox.EngineEvent, func()) {
 	ch := make(chan sandbox.EngineEvent, 4)
 	return ch, func() {}

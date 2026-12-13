@@ -1,6 +1,9 @@
 package main
 
 import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/base64"
 	"encoding/binary"
@@ -9,6 +12,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
 	"log"
 	"net"
@@ -30,12 +34,15 @@ import (
 )
 
 const (
-	defaultTimeoutMs  = 15000
-	maxTimeoutMs      = 60000
-	maxOutputBytes    = 1 << 20 // 1 MiB per stream
-	maxServiceLogSize = 64 << 10
-	maxFileReadBytes  = 5 << 20 // 5 MiB max file read over JSON
-	maxListedFiles    = 300
+	defaultTimeoutMs      = 15000
+	maxTimeoutMs          = 60000
+	maxOutputBytes        = 1 << 20 // 1 MiB per stream
+	maxServiceLogSize     = 64 << 10
+	maxFileReadBytes      = 5 << 20 // 5 MiB max file read over JSON
+	maxListedFiles        = 300
+	maxImportArchiveBytes = 25 << 20 // 25 MiB compressed upload cap
+	maxExtractBytes       = 50 << 20 // 50 MiB decompressed zip-bomb cap
+	maxArchiveFiles       = 2000
 )
 
 type ExecRequest struct {
@@ -192,6 +199,8 @@ func (a *Agent) Handler() http.Handler {
 	mux.HandleFunc("GET /files/content", a.handleReadFile)
 	mux.HandleFunc("POST /files", a.handleWriteFile)
 	mux.HandleFunc("DELETE /files", a.handleDeleteFile)
+	mux.HandleFunc("GET /workspace/export", a.handleExportWorkspace)
+	mux.HandleFunc("POST /workspace/import", a.handleImportWorkspace)
 	mux.HandleFunc("GET /services", a.handleListServices)
 	mux.HandleFunc("POST /services", a.handleStartService)
 	mux.HandleFunc("DELETE /services", a.handleStopService)
@@ -614,6 +623,219 @@ func (a *Agent) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]string{"deleted": rel})
+}
+
+func shouldSkipWorkspaceDir(name string) bool {
+	return name == ".git" ||
+		name == "node_modules" ||
+		name == "__pycache__" ||
+		name == ".venv" ||
+		strings.HasPrefix(name, ".run-")
+}
+
+func (a *Agent) handleExportWorkspace(w http.ResponseWriter, _ *http.Request) {
+	var buf bytes.Buffer
+	gzw := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gzw)
+
+	var totalBytes int64
+	fileCount := 0
+
+	walkErr := filepath.WalkDir(a.workspace, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || path == a.workspace {
+			return nil
+		}
+		if d.IsDir() && shouldSkipWorkspaceDir(d.Name()) {
+			return filepath.SkipDir
+		}
+		if d.Type()&os.ModeSymlink != 0 {
+			return nil
+		}
+
+		rel, relErr := filepath.Rel(a.workspace, path)
+		if relErr != nil {
+			return nil
+		}
+		relSlash := filepath.ToSlash(rel)
+
+		info, infoErr := d.Info()
+		if infoErr != nil {
+			return nil
+		}
+
+		if d.IsDir() {
+			hdr := &tar.Header{
+				Name:     relSlash + "/",
+				Mode:     0755,
+				Typeflag: tar.TypeDir,
+				ModTime:  info.ModTime().UTC(),
+			}
+			return tw.WriteHeader(hdr)
+		}
+
+		if !info.Mode().IsRegular() {
+			return nil
+		}
+		fileCount++
+		if fileCount > maxArchiveFiles {
+			return fmt.Errorf("workspace exceeds %d exported files limit", maxArchiveFiles)
+		}
+		totalBytes += info.Size()
+		if totalBytes > maxExtractBytes {
+			return fmt.Errorf("workspace exceeds %d MiB export size limit", maxExtractBytes>>20)
+		}
+
+		mode := int64(0644)
+		if info.Mode().Perm()&0111 != 0 {
+			mode = 0755
+		}
+		hdr := &tar.Header{
+			Name:     relSlash,
+			Size:     info.Size(),
+			Mode:     mode,
+			Typeflag: tar.TypeReg,
+			ModTime:  info.ModTime().UTC(),
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			return err
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			return err
+		}
+		_, copyErr := io.CopyN(tw, f, info.Size())
+		_ = f.Close()
+		return copyErr
+	})
+
+	if walkErr != nil {
+		_ = tw.Close()
+		_ = gzw.Close()
+		writeErr(w, http.StatusRequestEntityTooLarge, walkErr.Error())
+		return
+	}
+	if err := tw.Close(); err != nil {
+		_ = gzw.Close()
+		writeErr(w, http.StatusInternalServerError, fmt.Sprintf("finalize tar: %v", err))
+		return
+	}
+	if err := gzw.Close(); err != nil {
+		writeErr(w, http.StatusInternalServerError, fmt.Sprintf("finalize gzip: %v", err))
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/gzip")
+	w.Header().Set("Content-Disposition", `attachment; filename="workspace.tar.gz"`)
+	w.Header().Set("Content-Length", strconv.Itoa(buf.Len()))
+	w.WriteHeader(http.StatusOK)
+	_, _ = w.Write(buf.Bytes())
+}
+
+func (a *Agent) handleImportWorkspace(w http.ResponseWriter, r *http.Request) {
+	body := http.MaxBytesReader(w, r.Body, maxImportArchiveBytes)
+	gzr, err := gzip.NewReader(body)
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, fmt.Sprintf("invalid gzip archive: %v", err))
+		return
+	}
+	defer gzr.Close()
+
+	tr := tar.NewReader(gzr)
+	var totalBytes int64
+	importedFiles := 0
+
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("corrupt tar stream: %v", err))
+			return
+		}
+
+		if hdr.Typeflag == tar.TypeSymlink || hdr.Typeflag == tar.TypeLink {
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("symlinks are not permitted in workspace import (%s)", hdr.Name))
+			return
+		}
+		if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeDir {
+			continue
+		}
+
+		rawName := strings.TrimSpace(hdr.Name)
+		if rawName == "" || rawName == "." || rawName == "./" {
+			continue
+		}
+		if strings.HasPrefix(rawName, "/") || strings.HasPrefix(rawName, "\\") {
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("absolute path rejected: %s", rawName))
+			return
+		}
+		for _, seg := range strings.Split(filepath.ToSlash(rawName), "/") {
+			if seg == ".." {
+				writeErr(w, http.StatusBadRequest, fmt.Sprintf("path traversal rejected: %s", rawName))
+				return
+			}
+		}
+
+		target, pathErr := a.safePath(rawName)
+		if pathErr != nil || target == a.workspace {
+			writeErr(w, http.StatusBadRequest, fmt.Sprintf("invalid archive path: %s", rawName))
+			return
+		}
+
+		if hdr.Typeflag == tar.TypeDir {
+			if err := os.MkdirAll(target, 0755); err != nil {
+				writeErr(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			continue
+		}
+
+		importedFiles++
+		if importedFiles > maxArchiveFiles {
+			writeErr(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("archive exceeds %d file limit", maxArchiveFiles))
+			return
+		}
+		if hdr.Size < 0 || totalBytes+hdr.Size > maxExtractBytes {
+			writeErr(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("archive exceeds %d MiB decompressed limit", maxExtractBytes>>20))
+			return
+		}
+
+		if err := os.MkdirAll(filepath.Dir(target), 0755); err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+
+		perm := os.FileMode(0644)
+		if hdr.Mode&0111 != 0 {
+			perm = 0755
+		}
+		f, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, perm)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		written, copyErr := io.Copy(f, io.LimitReader(tr, maxExtractBytes-totalBytes+1))
+		closeErr := f.Close()
+		if copyErr != nil {
+			writeErr(w, http.StatusInternalServerError, fmt.Sprintf("extract %s: %v", rawName, copyErr))
+			return
+		}
+		if closeErr != nil {
+			writeErr(w, http.StatusInternalServerError, closeErr.Error())
+			return
+		}
+		totalBytes += written
+		if totalBytes > maxExtractBytes {
+			writeErr(w, http.StatusRequestEntityTooLarge, fmt.Sprintf("archive exceeds %d MiB decompressed limit", maxExtractBytes>>20))
+			return
+		}
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"imported_files": importedFiles,
+		"bytes":          totalBytes,
+	})
 }
 
 func (a *Agent) stopServiceByName(name string) bool {

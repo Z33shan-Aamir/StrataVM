@@ -1,7 +1,9 @@
 package main
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -259,5 +261,137 @@ func TestLoopbackProxy(t *testing.T) {
 	}
 	if resp.Header.Get("X-Frame-Options") != "" {
 		t.Fatalf("expected X-Frame-Options stripped, got %q", resp.Header.Get("X-Frame-Options"))
+	}
+}
+
+func makeTarGz(t *testing.T, entries []struct {
+	name     string
+	body     string
+	typeflag byte
+}) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	gzw := gzip.NewWriter(&buf)
+	tw := tar.NewWriter(gzw)
+	for _, e := range entries {
+		tf := e.typeflag
+		if tf == 0 {
+			tf = tar.TypeReg
+		}
+		hdr := &tar.Header{
+			Name:     e.name,
+			Mode:     0644,
+			Size:     int64(len(e.body)),
+			Typeflag: tf,
+		}
+		if tf == tar.TypeSymlink {
+			hdr.Size = 0
+			hdr.Linkname = e.body
+		}
+		if err := tw.WriteHeader(hdr); err != nil {
+			t.Fatalf("tar header: %v", err)
+		}
+		if tf == tar.TypeReg {
+			if _, err := tw.Write([]byte(e.body)); err != nil {
+				t.Fatalf("tar write: %v", err)
+			}
+		}
+	}
+	_ = tw.Close()
+	_ = gzw.Close()
+	return buf.Bytes()
+}
+
+func TestWorkspaceImportExportAndTraversalProtection(t *testing.T) {
+	srv := newTestServer(t)
+	defer srv.Close()
+
+	// 1. Reject path traversal archive
+	badTraversal := makeTarGz(t, []struct {
+		name     string
+		body     string
+		typeflag byte
+	}{
+		{name: "../escape.txt", body: "pwned"},
+	})
+	resp, err := http.Post(srv.URL+"/workspace/import", "application/gzip", bytes.NewReader(badTraversal))
+	if err != nil {
+		t.Fatalf("import traversal request: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for traversal archive, got %d", resp.StatusCode)
+	}
+
+	// 2. Reject symlink archive
+	badSym := makeTarGz(t, []struct {
+		name     string
+		body     string
+		typeflag byte
+	}{
+		{name: "link", body: "/etc/passwd", typeflag: tar.TypeSymlink},
+	})
+	resp, err = http.Post(srv.URL+"/workspace/import", "application/gzip", bytes.NewReader(badSym))
+	if err != nil {
+		t.Fatalf("import symlink request: %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("expected 400 for symlink archive, got %d", resp.StatusCode)
+	}
+
+	// 3. Valid import + export round-trip
+	good := makeTarGz(t, []struct {
+		name     string
+		body     string
+		typeflag byte
+	}{
+		{name: "src/app.py", body: "print('hello safe harness')\n"},
+		{name: "README.md", body: "# Demo\n"},
+	})
+	resp, err = http.Post(srv.URL+"/workspace/import", "application/gzip", bytes.NewReader(good))
+	if err != nil {
+		t.Fatalf("valid import request: %v", err)
+	}
+	var importRes struct {
+		ImportedFiles int `json:"imported_files"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&importRes)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || importRes.ImportedFiles != 2 {
+		t.Fatalf("unexpected import result: status=%d res=%+v", resp.StatusCode, importRes)
+	}
+
+	// Export workspace and verify both files are inside
+	expResp, err := http.Get(srv.URL + "/workspace/export")
+	if err != nil {
+		t.Fatalf("export request: %v", err)
+	}
+	defer expResp.Body.Close()
+	if expResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 on export, got %d", expResp.StatusCode)
+	}
+	gzr, err := gzip.NewReader(expResp.Body)
+	if err != nil {
+		t.Fatalf("gzip reader: %v", err)
+	}
+	defer gzr.Close()
+	tr := tar.NewReader(gzr)
+	got := map[string]string{}
+	for {
+		h, err := tr.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatalf("tar next: %v", err)
+		}
+		if h.Typeflag == tar.TypeReg {
+			b, _ := io.ReadAll(tr)
+			got[h.Name] = string(b)
+		}
+	}
+	if got["src/app.py"] != "print('hello safe harness')\n" || got["README.md"] != "# Demo\n" {
+		t.Fatalf("unexpected exported contents: %+v", got)
 	}
 }

@@ -11,3 +11,7 @@ web/node_modules/
 web/.svelte-kit/
 web/build/
 web/.env
+
+# strata code agent sessions (host-side transcripts) and local exports
+.strata/
+strata-export-*/

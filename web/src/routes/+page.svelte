@@ -4,6 +4,7 @@
 		getEventsWsUrl,
 		getFileDownloadUrl,
 		getPreviewUrl,
+		getWorkspaceExportUrl,
 		strataApi,
 		type EngineEvent,
 		type ExecResult,
@@ -79,6 +80,7 @@
 	let previewNonce = $state(0);
 	let selectedServiceLogs = $state<ServiceInfo | null>(null);
 	let bootingVm = $state(false);
+	let importingWorkspace = $state(false);
 
 	let selectedSandbox = $derived(sandboxes.find((s) => s.id === selectedId) || null);
 	let agentAnswerHtml = $derived(renderMarkdown(agentAnswer));
@@ -428,6 +430,23 @@
 			svgViewMode = 'rendered';
 		} catch (e) {
 			errorBanner = e instanceof Error ? e.message : String(e);
+		}
+	}
+
+	async function handleImportWorkspace(e: Event) {
+		const input = e.currentTarget as HTMLInputElement;
+		const file = input.files?.[0];
+		input.value = '';
+		if (!file || !selectedId) return;
+		errorBanner = '';
+		importingWorkspace = true;
+		try {
+			await strataApi.importWorkspace(selectedId, file);
+			await refreshFiles(selectedId);
+		} catch (err) {
+			errorBanner = err instanceof Error ? err.message : String(err);
+		} finally {
+			importingWorkspace = false;
 		}
 	}
 
@@ -1275,6 +1294,31 @@
 							{selectedSandbox ? selectedSandbox.id : 'none'}
 						</span>
 					</header>
+
+					{#if selectedSandbox}
+						<div class="flex items-center gap-gutter-xs">
+							<label
+								class="inline-flex flex-1 cursor-pointer items-center justify-center gap-gutter-xs rounded border border-dark-outline-variant bg-dark-surface-container px-gutter-sm py-gutter-xs font-mono text-mono-sm text-dark-on-surface transition-colors duration-state-change hover:border-dark-primary"
+							>
+								<input
+									type="file"
+									accept=".tar.gz,.tgz,application/gzip"
+									class="sr-only"
+									disabled={importingWorkspace}
+									onchange={handleImportWorkspace}
+								/>
+								<span>{importingWorkspace ? 'Importing...' : 'Import .tar.gz'}</span>
+							</label>
+							<a
+								href={getWorkspaceExportUrl(selectedSandbox.id)}
+								download
+								class="inline-flex flex-1 items-center justify-center gap-gutter-xs rounded border border-dark-primary/50 bg-dark-secondary-container px-gutter-sm py-gutter-xs font-mono text-mono-sm text-dark-primary transition-colors duration-state-change hover:border-dark-primary"
+							>
+								{@render icon('download', 'h-3.5 w-3.5 shrink-0')}
+								<span>Export .tar.gz</span>
+							</a>
+						</div>
+					{/if}
 
 					{#if !selectedSandbox}
 						<p class="font-body text-body-sm text-dark-on-surface-variant">

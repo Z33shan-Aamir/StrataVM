@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -29,7 +30,7 @@ func NewServer(svc sandbox.Service, quiet bool) *Server {
 		Immutable:             true, // prevent fasthttp buffer reuse from mutating params/queries
 		ReadTimeout:           70 * time.Second,
 		WriteTimeout:          70 * time.Second,
-		BodyLimit:             10 * 1024 * 1024,
+		BodyLimit:             32 * 1024 * 1024,
 		DisableStartupMessage: quiet,
 	})
 
@@ -280,6 +281,30 @@ func (s *Server) registerRoutes() {
 			return respondError(c, err)
 		}
 		return c.JSON(fiber.Map{"deleted": relPath})
+	})
+
+	apiGroup.Get("/sandboxes/:id/workspace/export", func(c *fiber.Ctx) error {
+		id := c.Params("id")
+		archive, err := s.svc.ExportWorkspace(c.UserContext(), id)
+		if err != nil {
+			return respondError(c, err)
+		}
+		safeID := strings.ReplaceAll(id, `"`, "")
+		c.Set(fiber.HeaderContentType, "application/gzip")
+		c.Set(fiber.HeaderContentDisposition, fmt.Sprintf(`attachment; filename="%s-workspace.tar.gz"`, safeID))
+		return c.Send(archive)
+	})
+
+	apiGroup.Post("/sandboxes/:id/workspace/import", func(c *fiber.Ctx) error {
+		body := c.Body()
+		if len(body) == 0 {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"error": "empty gzip archive body"})
+		}
+		res, err := s.svc.ImportWorkspace(c.UserContext(), c.Params("id"), bytes.NewReader(body))
+		if err != nil {
+			return respondError(c, err)
+		}
+		return c.JSON(res)
 	})
 
 	apiGroup.Post("/run", func(c *fiber.Ctx) error {

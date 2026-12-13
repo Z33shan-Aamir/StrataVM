@@ -49,6 +49,7 @@ When an LLM or autonomous coding agent writes and runs arbitrary code—compilin
   - **One-Shot Ephemeral (`POST /api/run` / `./strata sandbox run`):** Boot a fresh microVM, execute a single untrusted snippet, return `stdout`/`stderr`/timing, and shred the VM + rootfs clone immediately.
 - **Background Web Server Hosting & Live Reverse Proxy:** Start persistent HTTP servers (`Node.js`, `Python`, `Go`) inside any microVM and interact with them directly in the browser through Go Fiber's zero-config reverse proxy (`/preview/:id/:port/*`) or inline Studio `<iframe>`.
 - **Autonomous Google Gemini Coding Agent:** Built-in `@google/genai` SSE streaming agent equipped with `execute_code`, `execute_shell`, and `start_web_server` tools—capable of writing, benchmarking, self-debugging, charting SVGs, and deploying live apps inside a microVM.
+- **`strata code` Safe Agent TUI:** A Bubble Tea terminal UI (Claude Code / OpenCode style) that runs an autonomous agent **entirely inside a disposable microVM**, streams a colour-coded tool trace, diffs the workspace against your project, and auto-exports only when the run verifies clean. Transcripts are written to `<project>/.strata/sessions/` on the host, outside the VM.
 - **Real-Time WebSocket Engine Telemetry:** Live `/ws/events` event bus broadcasts VM cold-boot milestones, code execution latencies, background service launches, and live firewall toggles straight to the UI.
 - **Workspace File Browser, SVG Renderer & Downloads:** Inspect `/workspace` artifacts generated inside the guest, preview `.svg` / `.png` / `.jpg` charts safely in-browser, or download files with 1 click.
 - **Google Stitch IDE Workbench:** UI designed in Google Stitch ([StrataVM Studio Design](https://stitch.google.com/projects/1186973661937640362)) and ported to SvelteKit 5 + Tailwind CSS v4.
@@ -146,7 +147,13 @@ StrataVM/
 │   ├── cli.go                       # Root command & flag definitions
 │   ├── serve.go                     # `strata serve`: starts the privileged Go Fiber daemon
 │   ├── vm.go                        # `strata sandbox create|list|exec|run|kill` HTTP client commands
-│   └── tenant.go                    # `strata tenant list`: logical tenant resource aggregation
+│   ├── tenant.go                    # `strata tenant list`: logical tenant resource aggregation
+│   ├── code.go                      # `strata code`: project packing, secret stripping, diff & export
+│   ├── code_run.go                  # Harness runner + plain (non-TTY) streaming renderer
+│   ├── code_tui.go                  # Bubble Tea TUI: header, chat pane, tool trace, export prompt
+│   ├── harness.go                   # Session lifecycle: provision → import → agent loop → diff → export
+│   ├── session.go                   # Host-side `.strata/sessions/*.jsonl` transcript writer
+│   └── code_test.go / code_tui_test.go  # Packing, diff, export gate and TUI layout tests
 │
 ├── scripts/                         # Host & Guest RootFS Provisioning Scripts
 │   ├── setup_firecracker.sh         # Downloads Firecracker v1.4.1 into ./bin/firecracker
@@ -284,6 +291,63 @@ func main() { fmt.Println("Hello from Go inside KVM!") }'
 ./strata sandbox kill sb-a1b2c3d4
 ./strata sandbox kill --all
 ```
+
+### `./strata code` — the safe agent TUI
+
+`strata code` is a full interactive agent, in the spirit of Claude Code or OpenCode, except the
+model's tools run **inside a disposable Firecracker microVM** instead of on your laptop.
+
+```bash
+# Open the TUI and type tasks; every run is diffed and exported when it verifies clean
+./strata code --dir ~/Projects/my-app
+
+# Start with a task immediately
+./strata code --dir ~/Projects/my-app "Fix the failing pytest suite and verify it passes"
+
+# Air-gapped run: the agent cannot reach the internet at all
+./strata code --dir ~/Projects/my-app --no-internet "Refactor utils.py and run the tests"
+
+# Non-interactive / CI mode (plain streaming log lines instead of the TUI)
+./strata code --no-tui --dir ./svc "Add a /health endpoint and a test" | tee agent.log
+```
+
+What the TUI shows:
+
+| Pane | Contents |
+| :--- | :--- |
+| Header | microVM id, boot latency, model, internet/air-gapped, and a live `verified` / `n failing` badge |
+| Chat | your prompts, the agent's prose, and a colour-coded tool trace (`→ tool(args)` / `← tool · exit 0 · 812 ms`) |
+| Footer | spinner + current phase, the session-log path, and the input line |
+
+Keys: `Enter` send · `PgUp`/`PgDn` or `↑`/`↓` scroll · `Ctrl+U` clear input · `Ctrl+C` quit
+(which destroys the microVM). When a run needs approval, a single `y`/`n` answers it.
+
+**Auto-export gate.** After each task the CLI exports `/workspace`, diffs it against your project by
+SHA-256, drops build artefacts (`.pytest_cache`, `__pycache__`, `node_modules`, `dist`, …), and then:
+
+- **verified** (the last command the agent ran exited `0`) → files are written to `--out`, `--dir`,
+  or `./strata-export-<id>` automatically;
+- **failing** → the diff is shown and the export waits for `y`. `--no-auto-export` always asks.
+
+Deletions are never applied automatically: the host copy is preserved unless you remove it yourself.
+Secrets are never imported either — `.env*`, `*.pem`, `*.key`, `id_rsa*`, `.npmrc`, `.netrc`, `.git`,
+and `.strata` are stripped before the archive leaves the host.
+
+**Session logs (host-side, outside the VM).** Every run writes to a dot directory in your project:
+
+```text
+<project>/.strata/
+├── last-session                     # path of the newest transcript
+└── sessions/
+    ├── 20261213T095333Z.jsonl       # one JSON object per event (prompt, tool, exit code, duration)
+    └── 20261213T095333Z.meta.json   # sandbox id, model, turns, diff summary, export result
+```
+
+Because the transcript lives on the host, it survives even if the guest kernel panics, the agent
+deletes its own workspace, or the microVM is destroyed. Add `.strata/` to your `.gitignore`.
+
+Flags: `--dir`, `--out`, `--sandbox`, `--model`, `--api-key`, `--max-turns`, `--keep`, `--yes`,
+`--no-internet`, `--no-tui`, `--no-auto-export`.
 
 ---
 

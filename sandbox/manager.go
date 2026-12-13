@@ -178,6 +178,11 @@ type HealthStatus struct {
 	KernelReady     bool   `json:"kernel_ready"`
 }
 
+type ImportResult struct {
+	ImportedFiles int   `json:"imported_files"`
+	Bytes         int64 `json:"bytes"`
+}
+
 type Service interface {
 	Health() HealthStatus
 	Create(ctx context.Context, req CreateRequest) (*SandboxInfo, error)
@@ -191,6 +196,8 @@ type Service interface {
 	ReadFile(ctx context.Context, id, relPath string) (*FileContent, error)
 	WriteFile(ctx context.Context, id string, req WriteFileRequest) error
 	DeleteFile(ctx context.Context, id, relPath string) error
+	ExportWorkspace(ctx context.Context, id string) ([]byte, error)
+	ImportWorkspace(ctx context.Context, id string, archive io.Reader) (*ImportResult, error)
 	StartService(ctx context.Context, id string, req StartServiceRequest) (*ServiceInfo, error)
 	ListServices(ctx context.Context, id string) ([]ServiceInfo, error)
 	StopService(ctx context.Context, id, name string) error
@@ -1061,6 +1068,78 @@ func (m *Manager) DeleteFile(ctx context.Context, id, relPath string) error {
 		return fmt.Errorf("delete file failed (%d): %s", resp.StatusCode, strings.TrimSpace(string(raw)))
 	}
 	return nil
+}
+
+func (m *Manager) ExportWorkspace(ctx context.Context, id string) ([]byte, error) {
+	sb, err := m.getSandbox(id)
+	if err != nil {
+		return nil, err
+	}
+	ipAddr := m.touchSandbox(sb, 1)
+	defer m.touchSandbox(sb, -1)
+
+	targetURL := fmt.Sprintf("http://%s:%d/workspace/export", ipAddr, guestAgentPort)
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := m.httpClient.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("guest-agent export workspace failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return nil, fmt.Errorf("export workspace failed (%d): %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+
+	const maxArchiveResp = 55 << 20
+	data, err := io.ReadAll(io.LimitReader(resp.Body, maxArchiveResp))
+	if err != nil {
+		return nil, fmt.Errorf("read workspace archive: %w", err)
+	}
+	m.emit("workspace_exported", id, fmt.Sprintf("Exported /workspace archive from %s (%d bytes)", id, len(data)), map[string]any{
+		"bytes": len(data),
+	})
+	return data, nil
+}
+
+func (m *Manager) ImportWorkspace(ctx context.Context, id string, archive io.Reader) (*ImportResult, error) {
+	sb, err := m.getSandbox(id)
+	if err != nil {
+		return nil, err
+	}
+	ipAddr := m.touchSandbox(sb, 1)
+	defer m.touchSandbox(sb, -1)
+
+	targetURL := fmt.Sprintf("http://%s:%d/workspace/import", ipAddr, guestAgentPort)
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, targetURL, archive)
+	if err != nil {
+		return nil, err
+	}
+	httpReq.Header.Set("Content-Type", "application/gzip")
+
+	resp, err := m.httpClient.Do(httpReq)
+	if err != nil {
+		return nil, fmt.Errorf("guest-agent import workspace failed: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return nil, fmt.Errorf("import workspace failed (%d): %s", resp.StatusCode, strings.TrimSpace(string(raw)))
+	}
+
+	var res ImportResult
+	if err := json.NewDecoder(resp.Body).Decode(&res); err != nil {
+		return nil, fmt.Errorf("decode import result: %w", err)
+	}
+	m.emit("workspace_imported", id, fmt.Sprintf("Imported %d file(s) (%d bytes) into %s:/workspace", res.ImportedFiles, res.Bytes, id), map[string]any{
+		"imported_files": res.ImportedFiles,
+		"bytes":          res.Bytes,
+	})
+	return &res, nil
 }
 
 func (m *Manager) StartService(ctx context.Context, id string, req StartServiceRequest) (*ServiceInfo, error) {

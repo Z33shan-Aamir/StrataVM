@@ -89,6 +89,10 @@ export function getFileDownloadUrl(id: string, filePath: string): string {
 	return `/strata-api/sandboxes/${encodeURIComponent(id)}/files/download?path=${encodeURIComponent(filePath)}`;
 }
 
+export function getWorkspaceExportUrl(id: string): string {
+	return `/strata-api/sandboxes/${encodeURIComponent(id)}/workspace/export`;
+}
+
 export function getEventsWsUrl(): string {
 	const base = getPublicDaemonUrl();
 	return base.replace(/^http/i, 'ws') + '/ws/events';
@@ -279,5 +283,31 @@ export const strataApi = {
 			{ method: 'DELETE' },
 			undefined,
 			baseUrl
-		)
+		),
+
+	importWorkspace: async (
+		id: string,
+		file: File
+	): Promise<{ imported_files: number; bytes: number }> => {
+		const res = await fetch(`/strata-api/sandboxes/${encodeURIComponent(id)}/workspace/import`, {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/gzip' },
+			body: await file.arrayBuffer()
+		});
+		const text = await res.text();
+		let data: unknown = null;
+		try {
+			data = text ? JSON.parse(text) : null;
+		} catch {
+			data = text;
+		}
+		if (!res.ok) {
+			const msg =
+				typeof data === 'object' && data && 'error' in data
+					? String((data as { error: unknown }).error)
+					: `HTTP ${res.status}`;
+			throw new Error(msg);
+		}
+		return data as { imported_files: number; bytes: number };
+	}
 };
