@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -24,6 +26,7 @@ import (
 	"syscall"
 	"time"
 	"unicode/utf8"
+	"unsafe"
 )
 
 const (
@@ -879,7 +882,71 @@ func (a *Agent) handleProxy(w http.ResponseWriter, r *http.Request) {
 	rp.ServeHTTP(w, r)
 }
 
+// seedKernelEntropy credits the guest Linux kernel CRNG immediately at boot
+// via RNDADDENTROPY using the 512-bit host CSPRNG seed passed on /proc/cmdline
+// (strata.seed=<hex>). Without this, Linux 4.14 inside Firecracker without
+// virtio-rng can take 5+ minutes to initialize CRNG, causing Node.js/OpenSSL
+// getrandom() calls to block indefinitely on fresh microVMs.
+func seedKernelEntropy() {
+	if os.Geteuid() != 0 {
+		return
+	}
+
+	const rndAddEntropy = 0x40085203 // _IOW('R', 0x03, int[2])
+	type randPoolInfo struct {
+		entropyCount int32
+		bufSize      int32
+		buf          [64]byte
+	}
+
+	var info randPoolInfo
+	info.entropyCount = 512
+	info.bufSize = 64
+
+	// Fill with host-provided cryptographic seed from /proc/cmdline if present.
+	seededFromCmdline := false
+	if raw, err := os.ReadFile("/proc/cmdline"); err == nil {
+		for _, tok := range strings.Fields(string(raw)) {
+			if strings.HasPrefix(tok, "strata.seed=") {
+				hexStr := strings.TrimPrefix(tok, "strata.seed=")
+				if decoded, decErr := hex.DecodeString(hexStr); decErr == nil && len(decoded) > 0 {
+					copy(info.buf[:], decoded)
+					seededFromCmdline = true
+					break
+				}
+			}
+		}
+	}
+	if !seededFromCmdline {
+		// Fallback mix of nanosecond clock & PID so CRNG still unblocks even without strata.seed.
+		now := uint64(time.Now().UnixNano())
+		pid := uint64(os.Getpid())
+		for i := 0; i < 64; i += 8 {
+			now ^= now << 13
+			now ^= now >> 7
+			now ^= now << 17
+			binary.LittleEndian.PutUint64(info.buf[i:i+8], now^(pid*uint64(i+1)))
+		}
+	}
+
+	f, err := os.OpenFile("/dev/urandom", os.O_WRONLY, 0)
+	if err != nil {
+		log.Printf("warning: could not open /dev/urandom for CRNG seeding: %v", err)
+		return
+	}
+	defer f.Close()
+
+	_, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), rndAddEntropy, uintptr(unsafe.Pointer(&info)))
+	if errno != 0 {
+		log.Printf("warning: RNDADDENTROPY ioctl failed: %v", errno)
+		return
+	}
+	log.Printf("Guest kernel CRNG seeded (512 bits, host_seed=%t)", seededFromCmdline)
+}
+
 func main() {
+	seedKernelEntropy()
+
 	addr := flag.String("addr", "0.0.0.0:8080", "HTTP listen address")
 	workspace := flag.String("workspace", "/workspace", "Workspace root directory")
 	flag.Parse()

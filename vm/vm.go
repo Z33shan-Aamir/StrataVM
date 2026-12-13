@@ -2,6 +2,8 @@ package vm
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"os"
@@ -149,6 +151,13 @@ func New(vmConfig MachineConfig, net network.Network, isReadOnly bool) (VM, erro
 		rootMode = "ro"
 	}
 
+	// Generate 64 bytes (512 bits) of host CSPRNG entropy so the guest-agent
+	// can immediately credit the Linux 4.14 CRNG via RNDADDENTROPY at boot
+	// (preventing Node.js/OpenSSL getrandom() from blocking for ~350s).
+	var seedBuf [64]byte
+	_, _ = rand.Read(seedBuf[:])
+	seedHex := hex.EncodeToString(seedBuf[:])
+
 	// boot arguments for the vm
 	bootArgs := strings.Join([]string{
 		"console=ttyS0",
@@ -163,11 +172,13 @@ func New(vmConfig MachineConfig, net network.Network, isReadOnly bool) (VM, erro
 		"i8042.nomux",
 		"i8042.nopnp",
 		"i8042.dumbkbd",
+		"random.trust_cpu=on",
 		// Each serial byte is a VM exit; silence verbose kernel printk during boot.
 		"quiet",
 		"loglevel=3",
 		rootMode,
 		fmt.Sprintf("ip=%s::%s:%s::eth0:off", vmConfig.TapIP, vmConfig.GatewayIP, vmConfig.SubnetMask),
+		"strata.seed=" + seedHex,
 	}, " ")
 
 	ctx, cancel := context.WithCancel(context.Background())

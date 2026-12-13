@@ -511,7 +511,11 @@ export const POST: RequestHandler = async ({ request }) => {
 					send('error', { message });
 				}
 			} finally {
-				controller.close();
+				try {
+					controller.close();
+				} catch {
+					// Stream already closed by client abort/disconnect
+				}
 			}
 		}
 	});
