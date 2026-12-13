@@ -183,3 +183,26 @@ func TestTUINarrowTerminalStaysLegible(t *testing.T) {
 		}
 	}
 }
+
+// TestTUIEnterAfterSessionEndExits ensures a dead session cannot silently
+// swallow prompts: Enter leaves the program instead of queueing into a closed
+// channel.
+func TestTUIEnterAfterSessionEndExits(t *testing.T) {
+	runner := newHarnessRunner(harnessConfig{Model: "m", MaxTurns: 1})
+	defer runner.cancel()
+	m := newTUIModel(runner, runner.sess.cfg)
+	m.width, m.height = 80, 20
+	m.finished = true
+
+	for _, r := range "another task" {
+		next, _ := m.handleKey(keyRunes(r))
+		m = next
+	}
+	_, cmd := m.handleKey(keyEnter())
+	if cmd == nil {
+		t.Fatal("Enter on a finished session must quit")
+	}
+	if view := stripANSI(m.View()); !strings.Contains(view, "session closed") {
+		t.Fatalf("footer should explain the closed session:\n%s", view)
+	}
+}

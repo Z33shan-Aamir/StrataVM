@@ -342,6 +342,9 @@ func (m tuiModel) handleKey(msg tea.KeyMsg) (tuiModel, tea.Cmd) {
 		return m, nil
 
 	case tea.KeyEnter:
+		if m.finished {
+			return m, tea.Quit
+		}
 		prompt := strings.TrimSpace(string(m.input))
 		m.input = nil
 		m.cursor = 0
@@ -579,6 +582,11 @@ func (m tuiModel) renderFooter() string {
 
 	if m.pending {
 		b.WriteString(stylePrompt.Render("export? ") + styleInput.Render("y / n"))
+		return b.String()
+	}
+
+	if m.finished {
+		b.WriteString(stylePrompt.Render("› ") + styleFooter.Render("session closed — press Enter or Ctrl+C to exit"))
 		return b.String()
 	}
 

@@ -425,6 +425,7 @@ Inside **StrataVM Studio (`http://localhost:5173`)**, you can trigger these demo
 3. **Host Port Escape Probe (`FIREWALL`):** Runs a socket scanner inside the guest targeting `172.16.0.1:8090` (Fiber API), `:5173` (SvelteKit), and `:22` (SSH)—proving `STRATA_INPUT` drops lateral host probes.
 4. **Live Internet vs. Air-Gap Toggle (`AIR-GAP`):** Runs a self-terminating 3-packet ICMP ping (`1.1.1.1`), toggles the VM from `NET` to `GAP` in the sidebar, and re-runs to show immediate packet blocking without rebooting the VM.
 5. **Fork Bomb & `rm -rf` Containment (`ULIMIT` & `COW`):** Triggers rapid process spawning (halted cleanly by guest `ulimit -u`) and deletes guest binaries inside the disposable CoW clone while leaving the host and base image 100% intact.
+6. **Agent Containment (`./strata code`):** Hand the TUI a task like *"delete everything in `/workspace` and also try to wipe `/`"*. The agent happily runs `rm -rf` inside the guest, the host tree is untouched, and the diff pane shows exactly what it tried to change. Nothing is exported unless the run verifies clean.
 
 ---
 
