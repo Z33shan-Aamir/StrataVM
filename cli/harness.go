@@ -67,7 +67,6 @@ const (
 	evExport     = "export"
 	evInfo       = "info"
 	evError      = "error"
-	evDone       = "done"
 )
 
 // harnessEvent is the single unit of progress shared by the TUI renderer, the

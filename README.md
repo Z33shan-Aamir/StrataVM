@@ -327,7 +327,8 @@ SHA-256, drops build artefacts (`.pytest_cache`, `__pycache__`, `node_modules`, 
 
 - **verified** (the last command the agent ran exited `0`) → files are written to `--out`, `--dir`,
   or `./strata-export-<id>` automatically;
-- **failing** → the diff is shown and the export waits for `y`. `--no-auto-export` always asks.
+- **failing** → the diff is shown and the export waits for `y`. `--no-auto-export` always asks;
+  `--yes` skips the prompt even for a failing run (explicit opt-in).
 
 Deletions are never applied automatically: the host copy is preserved unless you remove it yourself.
 Secrets are never imported either — `.env*`, `*.pem`, `*.key`, `id_rsa*`, `.npmrc`, `.netrc`, `.git`,

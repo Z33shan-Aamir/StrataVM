@@ -5,7 +5,6 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
-	"github.com/charmbracelet/x/ansi"
 )
 
 // These helpers exist so the TUI can be driven from unit tests without a real
@@ -34,5 +33,3 @@ func stripANSI(s string) string {
 func visibleWidth(s string) int {
 	return lipgloss.Width(s)
 }
-
-var _ = ansi.StringWidth

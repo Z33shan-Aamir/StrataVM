@@ -292,3 +292,24 @@ func TestIsTerminalRejectsDevNull(t *testing.T) {
 		t.Fatal("a nil file must not be treated as a terminal")
 	}
 }
+
+// TestShouldAutoExportGate pins the three-way export decision: verified runs
+// auto-export, failing runs wait for a human unless --yes was explicit, and
+// --no-auto-export always forces a review.
+func TestShouldAutoExportGate(t *testing.T) {
+	if !shouldAutoExport(true, true, false) {
+		t.Fatal("a verified run must auto-export")
+	}
+	if shouldAutoExport(false, true, false) {
+		t.Fatal("a failing run must not auto-export")
+	}
+	if !shouldAutoExport(false, true, true) {
+		t.Fatal("--yes must override a failing run")
+	}
+	if shouldAutoExport(true, false, false) {
+		t.Fatal("--no-auto-export must force a review even for a verified run")
+	}
+	if !shouldAutoExport(true, false, true) {
+		t.Fatal("--yes with --no-auto-export is still an explicit approval")
+	}
+}

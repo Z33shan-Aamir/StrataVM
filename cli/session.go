@@ -115,7 +115,8 @@ func (s *sessionLog) WriteEvent(ev harnessEvent) {
 		Files:      ev.Files,
 		OutDir:     ev.OutDir,
 	}
-	if ev.IsExec || ev.Tool != "" {
+	// Only executed commands carry a meaningful exit code.
+	if ev.IsExec {
 		code := ev.ExitCode
 		rec.ExitCode = &code
 	}

@@ -267,8 +267,6 @@ func (m *tuiModel) applyEvent(ev harnessEvent) {
 		m.busy = false
 		m.phase = "failed"
 
-	case evDone:
-		m.busy = false
 	}
 }
 

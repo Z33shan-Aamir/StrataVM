@@ -97,8 +97,7 @@ func newHarnessRunner(cfg harnessConfig) *harnessRunner {
 	return r
 }
 
-// Start launches the session goroutine. It emits a terminal `evDone` event and
-// closes `events` when the session ends.
+// Start launches the session goroutine and closes `events` when it ends.
 func (r *harnessRunner) Start() {
 	r.wg.Add(1)
 	go func() {
@@ -159,7 +158,10 @@ func (r *harnessRunner) loop() {
 			continue
 		}
 
-		approved := r.autoExport && s.Verified()
+		approved := shouldAutoExport(s.Verified(), r.autoExport, s.cfg.AutoYes)
+		if approved && !s.Verified() {
+			s.send(harnessEvent{Kind: evInfo, Text: "Exporting despite a failing command (--yes)."})
+		}
 		if !approved {
 			s.send(harnessEvent{
 				Kind: evApprove,
@@ -214,6 +216,18 @@ func (r *harnessRunner) Decide(ok bool) {
 func (r *harnessRunner) Stop() {
 	r.cancel()
 	r.wg.Wait()
+}
+
+// shouldAutoExport decides whether the host may be written without asking.
+//
+//	verified && autoExport  -> yes, the run cleaned up after itself
+//	!verified && yes        -> yes, but only because --yes was passed explicitly
+//	otherwise               -> no, hold the diff and ask a human
+func shouldAutoExport(verified, autoExport, yes bool) bool {
+	if verified && autoExport {
+		return true
+	}
+	return yes
 }
 
 // ---------------------------------------------------------------------------
@@ -326,7 +340,10 @@ func runPlainHarness(cfg harnessConfig) error {
 			continue
 		}
 
-		approved := (codeAutoYes || !codeNoAutoExp) && sess.Verified()
+		approved := shouldAutoExport(sess.Verified(), !codeNoAutoExp, codeAutoYes)
+		if approved && !sess.Verified() {
+			fmt.Println("[StrataVM] Exporting despite a failing command (--yes).")
+		}
 		if !approved && interactive {
 			fmt.Printf("\nExport %d file(s) to %q? [y/N]: ", len(diff.Added)+len(diff.Modified), sess.ResolveOutDir())
 			ans, _ := stdin.ReadString('\n')

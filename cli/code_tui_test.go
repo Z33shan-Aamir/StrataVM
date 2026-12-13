@@ -145,3 +145,41 @@ func TestTUIScrollClamped(t *testing.T) {
 		t.Fatalf("offset must not go negative, got %d", m.offset)
 	}
 }
+
+// TestTUIQuitOnCtrlC checks that Ctrl+C cancels the session and asks Bubble Tea
+// to leave the alternate screen.
+func TestTUIQuitOnCtrlC(t *testing.T) {
+	runner := newHarnessRunner(harnessConfig{Model: "m", MaxTurns: 1})
+	m := newTUIModel(runner, runner.sess.cfg)
+	m.width, m.height = 80, 24
+
+	_, cmd := m.handleKey(keyCtrlC())
+	if cmd == nil {
+		t.Fatal("Ctrl+C must request a program quit")
+	}
+	if runner.ctx.Err() == nil {
+		t.Fatal("Ctrl+C must cancel the session context")
+	}
+	runner.Stop()
+}
+
+// TestTUINarrowTerminalStaysLegible checks the header degrades gracefully: at
+// 40 columns the badge and VM id survive and nothing overflows.
+func TestTUINarrowTerminalStaysLegible(t *testing.T) {
+	runner := newHarnessRunner(harnessConfig{Model: "google/gemini-3.5-flash-lite", MaxTurns: 1})
+	defer runner.cancel()
+	m := newTUIModel(runner, runner.sess.cfg)
+	m.width, m.height = 40, 16
+	m.applyEvent(harnessEvent{Kind: evPhase, Phase: "ready", Text: "ready", SandboxID: "sb-abcdef12", BootMs: 1200})
+
+	lines := strings.Split(m.View(), "\n")
+	joined := stripANSI(lines[0])
+	if !strings.Contains(joined, "StrataVM") || !strings.Contains(joined, "verified") {
+		t.Fatalf("narrow header lost its essentials: %q", joined)
+	}
+	for i, line := range lines {
+		if w := visibleWidth(line); w > m.width {
+			t.Fatalf("line %d overflows at 40 cols: %d cells (%q)", i, w, stripANSI(line))
+		}
+	}
+}
